@@ -66,6 +66,21 @@ body{min-height:100vh}
 .re.nr .nr-btn{border-color:var(--re);color:var(--re);background:rgba(var(--re-rgb),.08)}
 .nr-badge{font-size:.62rem;font-weight:600;padding:2px 7px;border-radius:3px;background:rgba(var(--re-rgb),.12);color:var(--re);border:1px solid var(--re);display:none;margin-left:4px}
 .re.nr .nr-badge{display:inline-block}
+/* Tagged horses: the star beside NR, the marker in the predicted order, the list on the Races screen */
+.tag-btn{font-size:.9rem;line-height:1;padding:2px 7px;border-radius:3px;cursor:pointer;border:1px solid var(--bd);background:transparent;color:var(--mt);transition:all .15s;-webkit-tap-highlight-color:transparent}
+.tag-btn.on{border-color:var(--gold);color:var(--gold);background:rgba(var(--gold-rgb),.14)}
+.tag-mk{color:var(--gold)}
+.tg-row{display:flex;align-items:center;gap:10px;padding:8px 0;border-top:1px solid var(--bd);cursor:pointer;-webkit-tap-highlight-color:transparent}
+.tg-row .tag-btn{flex-shrink:0;padding:6px 8px}
+.tg-time{font-family:var(--mono);font-size:.72rem;color:var(--mt);width:40px;flex-shrink:0}
+.tg-mid{flex:1;min-width:0}
+.tg-name{font-size:.82rem;font-weight:700;color:var(--tx);overflow-wrap:anywhere}
+.tg-sub{font-size:.64rem;color:var(--mt)}
+.tg-right{text-align:right;flex-shrink:0}
+.tg-odds{font-family:var(--mono);font-size:.8rem;font-weight:700;color:var(--tx)}
+.tg-chev{color:var(--mt);font-size:1.05rem;line-height:1;flex-shrink:0;margin-left:-2px}
+.tg-foot{display:flex;align-items:center;justify-content:space-between;gap:10px;font-family:var(--mono);font-size:.6rem;color:var(--mt);padding-top:8px;border-top:1px solid var(--bd)}
+.tg-clear{flex-shrink:0;padding:5px 10px;border:1px solid var(--bd);border-radius:6px;background:transparent;color:var(--mt);font:600 .62rem var(--sans);cursor:pointer}
 .oi{background:var(--inp);border:1px solid var(--bd);border-radius:6px;padding:8px 10px;display:flex;align-items:center;gap:8px}
 .oi label{font-size:.63rem;text-transform:uppercase;letter-spacing:1px;color:var(--mt);white-space:nowrap}
 .oi input{flex:1;background:transparent;border:none;color:var(--gold);font-size:1rem;font-weight:600;text-align:right;width:80px}
@@ -385,7 +400,7 @@ input,textarea{font-family:var(--sans)}
 </svg></span>
     <div>
       <h1>Form<b>intel</b></h1>
-      <div class="ver">v12.0 · 24 Nov 2026</div>
+      <div class="ver">v13.0 · 1 Dec 2026</div>
     </div>
   </div>
   <div style="display:flex;align-items:center;gap:8px">
@@ -447,6 +462,12 @@ input,textarea{font-family:var(--sans)}
     </div>
   </div>
   <div id="hint" class="al ali">Load a PDF racecard above, or tap <strong>Setup</strong> to load your trained model.</div>
+
+  <div class="card" id="tagCard" style="display:none">
+    <div class="ct">⭐ Tagged horses</div>
+    <p class="mu" style="margin-bottom:10px">The horses you've starred (the ☆ beside NR on the Predict screen), in race order. Tap one to open its race, or its ★ to untag it. They're cleared when the race day is over.</p>
+    <div id="tagList"></div>
+  </div>
 </div>
 
 <!-- PREDICT -->
@@ -4137,6 +4158,7 @@ function showResults(scored, val, race, paceInfo) {
   // Value pick: a top-3 runner whose chance × price shows a 5%+ edge
   var _vp = valuePickOf(scored);
   var _vpIdx = _vp ? scored.indexOf(_vp.runner) : -1;
+  var _tagged = tagNamesFor(race);   // ★ before the horses you've tagged
   scored.forEach(function(r, i) {
     var pc = i === 0 ? 'p1' : i === 1 ? 'p2' : i === 2 ? 'p3' : '';
     var vpLbl = (i === _vpIdx)
@@ -4290,7 +4312,7 @@ function showResults(scored, val, race, paceInfo) {
     h += '<div class="rrr ' + pc + '" onclick="toggleHorseNote(\'' + noteId + '\')" style="cursor:pointer">'
       + '<div class="rp">' + (i+1) + '</div>'
       + '<div class="ri2">'
-        + '<div class="rn2">' + r.name + paceLbl + mvLbl + vpLbl + bfAlert + geldingAlert + travelAlert + classChangeBadge(r, race) + (i === 0 && isSweetSpot(race, r) ? sweetBadge(true) : '')
+        + '<div class="rn2"><span class="tag-mk" data-h="' + esc(r.name) + '"' + (_tagged[r.name] ? '' : ' style="display:none"') + ' title="Tagged">★ </span>' + r.name + paceLbl + mvLbl + vpLbl + bfAlert + geldingAlert + travelAlert + classChangeBadge(r, race) + (i === 0 && isSweetSpot(race, r) ? sweetBadge(true) : '')
           + ' <span style="color:var(--mt);font-size:.62rem;font-weight:400">ⓘ</span></div>'
         + '<div class="rs2">' + (r.jockey.replace(/\s*\(\d+\)/,'')||'—')
         + (r._jockeyWas ? ' <span style="color:var(--gold);font-weight:600" title="Jockey change — Betfair still lists ' + esc(r._jockeyWas) + '">🔄 was ' + esc(r._jockeyWas.replace(/\s*\(\d+\)/,'')) + '</span>' : '')
@@ -4469,7 +4491,7 @@ function lsRestore(races) {
   } catch(e){}
 }
 function lsPurgeOld() {
-  try { var t=new Date().toISOString().slice(0,10); Object.keys(localStorage).forEach(function(k){ if((k.indexOf('rp_odds_')===0||k.indexOf('rp_nap_')===0||k.indexOf('rp_af_')===0||k.indexOf('rp_card_')===0||k.indexOf('rp_plock_')===0||k.indexOf('rp_mpick_')===0)&&k.indexOf(t)===-1)localStorage.removeItem(k); }); } catch(e){}
+  try { var t=new Date().toISOString().slice(0,10); Object.keys(localStorage).forEach(function(k){ if((k.indexOf('rp_odds_')===0||k.indexOf('rp_nap_')===0||k.indexOf('rp_af_')===0||k.indexOf('rp_card_')===0||k.indexOf('rp_plock_')===0||k.indexOf('rp_mpick_')===0||k.indexOf('rp_tag_')===0)&&k.indexOf(t)===-1)localStorage.removeItem(k); }); } catch(e){}
 }
 lsPurgeOld();
 try { FIPlog.purgeDead(); FIPlog.read(); } catch(e) { console.warn('plog init:', e); }
@@ -5382,6 +5404,7 @@ function renderPredict(race) {
   document.getElementById('rdst').textContent = race.dist + (race.cls?' · Class '+race.cls:'') + ' · ' + race.runners.length + ' runners';
   var c = document.getElementById('prun'); c.innerHTML = '';
   if (!race.runners.length) { c.innerHTML = '<div class="al alw">No runners extracted.</div>'; return; }
+  var tagged = tagNamesFor(race);
   race.runners.forEach(function(r) {
     var rName = r.name || '';
     var rForm = r.form || '';
@@ -5408,6 +5431,7 @@ function renderPredict(race) {
             +(r.odds>0?' value="'+r.odds+'"':'')+(r._nr?' disabled':'')
             +' onchange="onOddsInput(\''+r.stall+'\')">')
       +'</div>'
+      +'<div style="padding-bottom:2px;">'+tagBtnHTML(r.stall, !!tagged[r.name])+'</div>'
       +'<div style="padding-bottom:2px;"><button class="nr-btn" id="nr_'+r.stall+'" onclick="toggleNR(\''+r.stall+'\')">NR</button>'
       +'<span class="nr-badge">NON RUNNER</span></div>'
       +'<div style="padding-bottom:2px;"><button class="mv-btn'+(r._mv==='steam'?' steam':r._mv==='drift'?' drift':'')+'" id="mv_'+r.stall+'" onclick="toggleMV(\''+r.stall+'\')">'
@@ -8114,7 +8138,7 @@ function renderL15Stake() {
 // alone reaches ~5.7MB at 3,000 races, and on top of that the app writes a
 // set of per-day keys (cards, odds, locks, naps) for EVERY meeting on EVERY
 // day and never deleted any of them. So saves eventually fail outright.
-var DAY_KEY_PREFIXES = ['rp_card_','rp_odds_','rp_plock_','rp_nap_','rp_napday_','rp_af_','rp_mpick_','rp_wx_'];
+var DAY_KEY_PREFIXES = ['rp_card_','rp_odds_','rp_plock_','rp_nap_','rp_napday_','rp_af_','rp_mpick_','rp_wx_','rp_tag_'];
 
 // Remove per-day keys older than keepDays. Today's locks are needed for
 // result logging, so keep a few days' margin.
@@ -9226,9 +9250,137 @@ function sweetSoon() {
   _sweetT = setTimeout(function(){
     try { renderSweetSpotCard(); } catch(e) {}
     if (_confShown) { try { runConfidencePredictor(); } catch(e) {} }   // once opened, it keeps up with results too
+    try { renderTagList(); } catch(e) {}                                 // tagged horses: prices and results
   }, 400);
 }
 setTimeout(sweetSoon, 1200);   // on opening the app, before the first sweep has anything to add
+
+// ══ TAGGED HORSES ═════════════════════════════════════════════════════════════
+// The ☆ beside NR on each runner (Predict screen) tags it; today's tagged
+// horses are listed at the bottom of the Races screen, in race-time order.
+// They're kept under today's date (rp_tag_YYYY-MM-DD), so they're cleared
+// with the day's other files once the race day is over (lsPurgeOld).
+function tagStoreKey() { return 'rp_tag_' + todayISO(); }
+function tagsLoad() {
+  try { var t = JSON.parse(localStorage.getItem(tagStoreKey()) || '[]'); return Array.isArray(t) ? t : []; }
+  catch(e) { return []; }
+}
+function tagsSave(list) {
+  try {
+    if (!list.length) { localStorage.removeItem(tagStoreKey()); return true; }
+    var r = safeSetItem(tagStoreKey(), JSON.stringify(list));
+    return !!(r && r.ok);
+  } catch(e) { return false; }
+}
+function tagId(course, time, name) { return (String(course || '') + '|' + String(time || '') + '|' + String(name || '')).toLowerCase(); }
+// { horse name: true } for one race's tagged runners
+function tagNamesFor(race) {
+  var out = {};
+  if (!race) return out;
+  var pre = tagId(race.course, race.time, '');
+  tagsLoad().forEach(function(t){ if (t && t.id && t.name && t.id.indexOf(pre) === 0) out[t.name] = true; });
+  return out;
+}
+function tagBtnHTML(stall, on) {
+  return '<button type="button" class="tag-btn' + (on ? ' on' : '') + '" id="tag_' + stall + '" onclick="toggleTag(\'' + stall + '\')"'
+    + ' aria-pressed="' + (on ? 'true' : 'false') + '" title="' + (on ? 'Tagged: tap to untag' : 'Tag this horse') + '">' + (on ? '★' : '☆') + '</button>';
+}
+// Stars and markers on the Predict screen, after a tag changes
+function tagRefreshPredict() {
+  var race = S.sel;
+  if (!race) return;
+  var tg = tagNamesFor(race);
+  (race.runners || []).forEach(function(r) {
+    var b = document.getElementById('tag_' + r.stall);
+    if (b) b.outerHTML = tagBtnHTML(r.stall, !!tg[r.name]);
+  });
+  var pres = document.getElementById('pres');
+  if (pres) Array.prototype.forEach.call(pres.querySelectorAll('.tag-mk'), function(el) { el.style.display = tg[el.dataset.h] ? '' : 'none'; });
+}
+function tagsChanged(list) {
+  if (!tagsSave(list)) { alert('Couldn\'t save the tag: the device\'s storage is full.'); return false; }
+  tagRefreshPredict();
+  renderTagList();
+  return true;
+}
+// The star beside NR
+function toggleTag(stall) {
+  var race = S.sel;
+  var r = race ? (race.runners || []).filter(function(x){ return String(x.stall) === String(stall); })[0] : null;
+  if (!r || !r.name) return;
+  var list = tagsLoad(), id = tagId(race.course, race.time, r.name);
+  if (list.some(function(t){ return t.id === id; })) list = list.filter(function(t){ return t.id !== id; });
+  else list.push({ id: id, name: r.name, course: race.course, time: race.time,
+                   jockey: String(r.jockey || '').replace(/\s*\(\d+\)/, '').trim(), odds: r.odds > 1 ? r.odds : 0 });
+  tagsChanged(list);
+}
+// The ★ on a row of the list
+function untagId(id) { tagsChanged(tagsLoad().filter(function(t){ return t.id !== id; })); }
+function clearTags() {
+  if (!confirm('Untag all of today\'s tagged horses?')) return;
+  tagsChanged([]);
+}
+// When a race goes off: today at its time (cards sometimes use 12-hour times)
+function tagOffMs(time) {
+  var mm = hhmmToMin(time);
+  if (mm === null) return NaN;
+  var d = new Date(); d.setHours(0, mm, 0, 0);
+  return d.getTime();
+}
+function renderTagList() {
+  var card = document.getElementById('tagCard'), box = document.getElementById('tagList');
+  if (!card || !box) return;
+  var list = tagsLoad();
+  if (!list.length) { card.style.display = 'none'; box.innerHTML = ''; return; }
+  card.style.display = 'block';
+  var today = todayISO(), results = {}, locks = {}, now = Date.now();
+  try { getPredLog().forEach(function(e){ if (e && e.date === today && e.actual && e.actual.length) results[e.raceKey] = e.actual; }); } catch(e) {}
+  try { locks = plockAll(); } catch(e) {}
+  var rows = list.map(function(t) {
+    var m = (S.meetings || []).filter(function(x){ return x.course === t.course; })[0];
+    var race = m ? (m.races || []).filter(function(x){ return x.time === t.time; })[0] : null;
+    var r = race ? (race.runners || []).filter(function(x){ return x.name === t.name; })[0] : null;
+    var rk = raceKeyFor({ course: t.course, time: t.time }), L = locks[rk];
+    var p = L && L.preds ? L.preds.filter(function(x){ return x.name === t.name; })[0] : null;
+    var off = tagOffMs(t.time), gone = !isNaN(off) && now > off;
+    // the price now, or once it's run the last one saved before the off
+    var live = r && r.odds > 1 ? r.odds : 0, saved = p && p.odds > 1 ? p.odds : 0;
+    var act = results[rk] || null;
+    return { t: t, nr: !!(r && r._nr), rank: p ? p.rank : 0, field: L && L.preds ? L.preds.length : 0,
+             odds: (gone ? saved || live : live || saved) || t.odds || 0, gone: gone,
+             act: act, pos: act ? act.indexOf(t.name) : -1, min: hhmmToMin(t.time),
+             jockey: (r && String(r.jockey || '').replace(/\s*\(\d+\)/, '').trim()) || t.jockey || '' };
+  });
+  rows.sort(function(a, b) {
+    var x = a.min === null ? 9999 : a.min, y = b.min === null ? 9999 : b.min;
+    return x - y || (a.t.course < b.t.course ? -1 : a.t.course > b.t.course ? 1 : 0) || (a.t.name < b.t.name ? -1 : 1);
+  });
+  var won = 0, lost = 0, pnl = 0, toRun = 0;
+  var h = rows.map(function(x) {
+    var t = x.t, st;
+    if (x.act && x.pos === 0) { won++; pnl += (x.odds || 1) - 1; st = '<span style="color:var(--g);font-weight:700">✓ Won</span>'; }
+    else if (x.act && !x.nr) {
+      lost++; pnl -= 1;
+      st = x.pos > 0 ? '<span style="color:var(--gold);font-weight:600">' + ordinal(x.pos + 1) + '</span>' : '<span style="color:var(--re)">✗ Lost</span>';
+    }
+    else if (x.nr) st = '<span style="color:var(--mt)">Non-runner</span>';
+    else { if (!x.gone) toRun++; st = '<span style="color:var(--mt)">' + (x.gone ? 'Awaiting result' : 'To run') + '</span>'; }
+    return '<div class="tg-row" role="button" tabindex="0" data-c="' + esc(t.course) + '" data-t="' + esc(t.time) + '" onclick="openRacePrediction(this.dataset.c, this.dataset.t, this)">'
+      + '<button type="button" class="tag-btn on" data-id="' + esc(t.id) + '" onclick="event.stopPropagation();untagId(this.dataset.id)" title="Untag" aria-label="Untag ' + esc(t.name) + '">★</button>'
+      + '<div class="tg-time">' + esc(t.time) + '</div>'
+      + '<div class="tg-mid"><div class="tg-name">' + esc(t.name) + '</div>'
+      + '<div class="tg-sub">' + courseFlagHTML(t.course) + esc(t.course) + (x.jockey ? ' · ' + esc(x.jockey) : '')
+      + (x.rank ? ' · Formintel ' + ordinal(x.rank) + (x.field ? ' of ' + x.field : '') : '') + '</div></div>'
+      + '<div class="tg-right"><div class="tg-odds">' + (x.odds > 1 ? esc(fmtOdds(x.odds) || x.odds) : '—') + '</div><div style="font-size:.62rem">' + st + '</div></div>'
+      + '<div aria-hidden="true" class="tg-chev">›</div>'
+      + '</div>';
+  }).join('');
+  var done = won + lost;
+  h += '<div class="tg-foot"><span>' + rows.length + ' tagged'
+     + (done ? ' · ' + won + ' won, ' + lost + ' lost' + (toRun ? ', ' + toRun + ' to run' : '') + ' · ' + (pnl >= 0 ? '+' : '') + pnl.toFixed(2) + ' pts to £1 win stakes' : '')
+     + '</span><button type="button" class="tg-clear" onclick="clearTags()">Clear all</button></div>';
+  box.innerHTML = h;
+}
 
 // ══ TODAY'S MEETINGS (Betfair) ════════════════════════════════════════════════
 // ── Country flag for a course (Today's Racing list) ──────────────────
