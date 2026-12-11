@@ -265,7 +265,7 @@
   <div style="min-width:0">
     <h1>Formintel <b>Results</b></h1>
     <div class="hdr-sub" id="subtitle">No data loaded</div>
-    <div style="font-family:var(--mono);font-size:.55rem;color:var(--mt);margin-top:2px">checker v11.1 · 24 Nov 2026</div>
+    <div style="font-family:var(--mono);font-size:.55rem;color:var(--mt);margin-top:2px">checker v12.0 · 11 Dec 2026</div>
   </div>
   <div style="display:flex;align-items:center;gap:6px;flex-shrink:0">
     <button id="sync-btn" class="hdr-btn" onclick="pushToServer(true)" title="Save to Server" style="display:none">⬆️ Sync</button>
@@ -280,6 +280,7 @@
   <button class="tab-btn" onclick="showTab('races')">Race Log</button>
   <button class="tab-btn" onclick="showTab('search')">🔍 Search</button>
   <button class="tab-btn" onclick="showTab('sweet')">📈 Sweet Spot</button>
+  <button class="tab-btn" onclick="showTab('vsweet')">💎 Value + Sweet Spot</button>
   <button class="tab-btn" onclick="showTab('late')">⚡ Late Money</button>
   <button class="tab-btn" onclick="showTab('bets')">💰 Bets</button>
   <button class="tab-btn" onclick="showTab('insights')">🔬 Insights</button>
@@ -356,8 +357,9 @@ function loadFile(input) {
 
 function showTab(tab) {
   currentTab = tab;
-  document.querySelectorAll('.tab-btn').forEach(function(b,i){
-    b.classList.toggle('active', ['overview','backtest','races','search','sweet','late','bets','insights','bf','value','placepot','dutch','nap','conf','jockeys','weather'][i]===tab);
+  document.querySelectorAll('.tab-btn').forEach(function(b){
+    var m = (b.getAttribute('onclick') || '').match(/showTab\('([^']+)'\)/);
+    b.classList.toggle('active', !!m && m[1] === tab);
   });
   document.querySelectorAll('.tab-content').forEach(function(c){
     c.classList.remove('active');
@@ -378,6 +380,7 @@ function showTab(tab) {
   if (tab === 'weather') renderWeatherTab();
   if (tab === 'search') renderSearchTab();
   if (tab === 'sweet') renderSweetTab();
+  if (tab === 'vsweet') renderValueSweetTab();
   if (tab === 'late') renderLateTab();
 }
 
@@ -419,6 +422,7 @@ function renderAll() {
     '<div class="tab-content" id="tab-races" id="tab-races"></div>' +
     '<div class="tab-content" id="tab-search"></div>' +
     '<div class="tab-content" id="tab-sweet"></div>' +
+    '<div class="tab-content" id="tab-vsweet"></div>' +
     '<div class="tab-content" id="tab-late"></div>' +
     '<div class="tab-content" id="tab-bets"></div>' +
     '<div class="tab-content" id="tab-insights"></div>' +
@@ -3825,7 +3829,8 @@ function sweetBets() {
     if (!fiSweetSpot(sweetRaceOf(e), o)) return;
     var won = A[0] === P[0].name;
     out.push({ date: e.date || '', time: e.time || '', course: e.course || '', name: P[0].name, odds: o, score: P[0].score,
-               won: won, placed: !won && !!e.topPickPlaced, pnl: won ? o - 1 : -1, type: fiRaceType(sweetRaceOf(e)) });
+               won: won, placed: !won && !!e.topPickPlaced, pnl: won ? o - 1 : -1, type: fiRaceType(sweetRaceOf(e)),
+               value: !!(e.valuePick && e.valuePick === P[0].name) });
   });
   out.sort(function(a, b) { return (a.date + a.time) < (b.date + b.time) ? -1 : (a.date + a.time) > (b.date + b.time) ? 1 : 0; });
   return out;
@@ -3917,7 +3922,7 @@ function renderSweetTab() {
 
 // Running profit (£1 level stakes) over every qualifying bet, oldest first,
 // with the start of the test marked. One series, so no legend: the title says it.
-function drawSweetChart(box, rows, from) {
+function drawSweetChart(box, rows, from, what) {
   if (!box) return;
   var W = Math.max(280, Math.min(760, (box.clientWidth || 340) - 20)), H = 196, padL = 34, padR = 44, padT = 32, padB = 20;
   var cum = [], run = 0;
@@ -3928,7 +3933,7 @@ function drawSweetChart(box, rows, from) {
   var y0 = Math.floor(lo / step) * step, y1 = Math.ceil(hi / step) * step;
   var X = function(i) { return padL + (W - padL - padR) * (rows.length === 1 ? 0.5 : i / (rows.length - 1)); };
   var Y = function(v) { return padT + (H - padT - padB) * (1 - (v - y0) / ((y1 - y0) || 1)); };
-  var svg = '<svg width="' + W + '" height="' + H + '" viewBox="0 0 ' + W + ' ' + H + '" role="img" aria-label="Running profit of the Sweet Spot bets">';
+  var svg = '<svg width="' + W + '" height="' + H + '" viewBox="0 0 ' + W + ' ' + H + '" role="img" aria-label="Running profit of the ' + (what || 'Sweet Spot') + ' bets">';
   svg += '<text x="' + padL + '" y="12" style="fill:var(--text);font:700 11px var(--sans)">Running profit, £1 bets</text>';
   for (var v = y0; v <= y1 + 1e-9; v += step) {
     svg += '<line x1="' + padL + '" x2="' + (W - padR) + '" y1="' + Y(v) + '" y2="' + Y(v) + '" style="stroke:' + (Math.abs(v) < 1e-9 ? 'var(--bd2)' : 'var(--bd)') + ';stroke-width:1"/>'
@@ -3973,6 +3978,114 @@ function drawSweetChart(box, rows, from) {
   }
   function off() { xl.style.display = 'none'; dot.style.display = 'none'; tip.style.display = 'none'; }
   hit.addEventListener('pointermove', at); hit.addEventListener('pointerdown', at); hit.addEventListener('pointerleave', off);
+}
+
+// ── Value + Sweet Spot ──────────────────────────────────────────────────────
+// A Sweet Spot bet (Formintel's top pick at 2.0-3.99 in a British flat or
+// all-weather race) that the app also had as its value pick. It came top of
+// the app's Best combinations on 11 Dec, as the best of 270 combinations on
+// the 30 Sep - 10 Dec results (56 of 128 won, +25% on the phone's log), so
+// some of that will have been luck: the races from 11 Dec on are the clean
+// test. Bets are £1 (points) at the prices the app logged.
+var FI_VSWEET = { setOn: '2026-12-11', testFrom: '2026-12-11' };
+function vsDay(iso) { return srchDate(iso).replace(/^[A-Za-z]{3},?\s+/, ''); }
+function vsDayBefore(iso) { return new Date(new Date(iso + 'T12:00:00Z').getTime() - 86400000).toISOString().slice(0, 10); }
+// Every logged top pick with a result: the yardstick
+function topPickBets() {
+  var out = [];
+  (loadedLog || []).forEach(function(e) {
+    var P = e.predictions || [], A = e.actual || [];
+    if (!P.length || !A.length) return;
+    var o = P[0].odds || e.topPickOdds || 0;
+    if (!(o > 1)) return;
+    var won = A[0] === P[0].name;
+    out.push({ date: e.date || '', odds: o, won: won, pnl: won ? o - 1 : -1 });
+  });
+  return out;
+}
+
+function renderValueSweetTab() {
+  var el = document.getElementById('tab-vsweet');
+  if (!el) return;
+  if (typeof fiSweetSpot !== 'function') { el.innerHTML = '<div class="pad muted">The rule didn\'t load — refresh the page.</div>'; return; }
+  var from = FI_VSWEET.testFrom, sw = sweetBets(), all = sw.filter(function(r) { return r.value; });
+  var test = all.filter(function(r) { return r.date >= from; }), found = all.filter(function(r) { return r.date < from; });
+  var T = sweetAgg(test), F = sweetAgg(found);
+  // how often it comes up: bets a day over the days with logged results before the test
+  var days = {};
+  (loadedLog || []).forEach(function(e) { if (e && e.date && e.date < from && (!found.length || e.date >= found[0].date) && e.actual && e.actual.length) days[e.date] = 1; });
+  var nDays = Object.keys(days).length, perDay = nDays ? F.n / nDays : 0;
+  var foundLbl = (found.length ? vsDay(found[0].date) + ' – ' : 'To ') + vsDay(vsDayBefore(from));
+  function card(cls, title, a, empty) {
+    if (!a.n) return '<div class="sw-card ' + cls + '"><div class="sw-k">' + title + '</div><div class="sw-sub">' + empty + '</div></div>';
+    return '<div class="sw-card ' + cls + '"><div class="sw-k">' + title + '</div>'
+      + '<div class="sw-big ' + (a.pnl >= 0 ? 'good' : 'bad') + '">' + sweetSign(a.roi) + '%</div>'
+      + '<div class="sw-sub">' + a.n + ' bets · ' + a.w + ' won (' + Math.round(100 * a.w / a.n) + '%)<br>avg odds ' + a.odds.toFixed(2)
+      + ' · £10 stakes ' + (a.pnl >= 0 ? '+' : '−') + '£' + Math.abs(10 * a.pnl).toFixed(2) + '</div></div>';
+  }
+  var h = '<div class="pad">'
+    + '<div class="wx-intro">A <b>Sweet Spot</b> bet (Formintel\'s top pick at odds of 2.0–3.99 in a British flat or all-weather race) that the app <b>also had as its value pick</b>. '
+    + 'It came top of the app\'s Best combinations on 11 Dec, the best of 270 combinations on the results up to 10 Dec, so some of that will have been luck. '
+    + 'The races from 11 Dec on are the clean test.</div>'
+    + '<div class="sw-cards">'
+    + card('test', 'From ' + vsDay(from) + ' · the test', T, 'No qualifying race logged yet — they\'ll appear here as results come in.')
+    + card('', foundLbl + ' · where it was found', F, 'No races in this log from before ' + vsDay(from) + '.')
+    + '</div>';
+  var often = perDay >= 2.5 ? Math.round(perDay) + ' times a day' : perDay >= 1.5 ? 'twice a day' : perDay >= 0.75 ? 'once a day'
+            : Math.round(perDay * 7) >= 2 ? Math.round(perDay * 7) + ' times a week' : 'about once a week';
+  var v, pace = perDay > 0 ? ' It comes up ' + (/^about/.test(often) ? '' : 'about ') + often
+    + ', so 100 bets will take about ' + Math.max(1, Math.round(100 / perDay / 7)) + ' weeks, and a firm answer about twice that.' : '';
+  if (!T.n) v = 'Nothing to judge yet.' + pace;
+  else if (T.n < 100) v = 'Too early to judge: ' + T.n + ' bet' + (T.n === 1 ? '' : 's') + ' so far. With this few, anything from ' + sweetSign(T.lo, 0) + '% to ' + sweetSign(T.hi, 0) + '% is plausible.' + pace;
+  else if (T.lo > 0) v = '✅ Holding up: ' + sweetSign(T.roi) + '% on ' + T.n + ' bets, and even the low end of the likely range (' + sweetSign(T.lo, 0) + '%) is a profit.';
+  else if (T.hi < 0) v = '❌ Not holding up: ' + sweetSign(T.roi) + '% on ' + T.n + ' bets — the whole likely range (' + sweetSign(T.lo, 0) + '% to ' + sweetSign(T.hi, 0) + '%) is a loss. Time to drop it.';
+  else v = 'Undecided: ' + sweetSign(T.roi) + '% on ' + T.n + ' bets; the likely range (' + sweetSign(T.lo, 0) + '% to ' + sweetSign(T.hi, 0) + '%) still spans profit and loss.';
+  h += '<div class="sw-verdict">' + v + ' <span class="muted">Returns are at the prices the app logged (often well before the off); exchange commission would take another 1–2%.</span></div>';
+  if (all.length >= 2) h += '<div class="sw-chart" id="vswChart"></div>';
+  // against the plain picks, over the same days
+  var tp = topPickBets();
+  var rows = [['Value + Sweet Spot', all], ['Sweet Spot, all of them', sw], ['Top pick, every race', tp]];
+  var cell = function(x) { return x.n ? '<span class="' + (x.pnl >= 0 ? 'good' : 'bad') + '">' + sweetSign(x.roi, 0) + '%</span> <span class="muted">· ' + Math.round(100 * x.w / x.n) + '% won (' + x.n + ')</span>' : '<span class="muted">—</span>'; };
+  h += '<div class="wx-card"><div class="wx-card-ttl">Against the plain picks</div><div class="wx-card-sub">Return per bet · win rate (bets), over the same days</div>'
+    + '<table class="wx-tbl"><thead><tr><th></th><th>Test (from ' + vsDay(from) + ')</th><th>Found (to ' + vsDay(vsDayBefore(from)) + ')</th></tr></thead><tbody>';
+  rows.forEach(function(r) {
+    var tt = sweetAgg(r[1].filter(function(x) { return x.date >= from; }));
+    var ff = sweetAgg(r[1].filter(function(x) { return x.date < from && (!found.length || x.date >= found[0].date); }));
+    h += '<tr><td>' + r[0] + '</td><td>' + cell(tt) + '</td><td>' + cell(ff) + '</td></tr>';
+  });
+  h += '</tbody></table></div>';
+  // weeks
+  var wk = {}, order = [];
+  all.forEach(function(r) {
+    var d = new Date(r.date + 'T12:00:00Z'), k = new Date(d.getTime() - ((d.getUTCDay() + 6) % 7) * 86400000).toISOString().slice(0, 10);
+    if (!wk[k]) { wk[k] = []; order.push(k); }
+    wk[k].push(r);
+  });
+  if (order.length) {
+    h += '<div class="wx-card"><div class="wx-card-ttl">Week by week</div><div class="wx-card-sub">£1 level stakes at the logged prices</div>'
+      + '<table class="wx-tbl"><thead><tr><th>Week of</th><th>Bets</th><th>Won</th><th>Profit</th><th>Return</th></tr></thead><tbody>';
+    order.slice().reverse().forEach(function(k) {
+      var a = sweetAgg(wk[k]);
+      var nt = wk[k].filter(function(r){ return r.date >= from; }).length;
+      h += '<tr><td>' + srchDate(k) + (nt === wk[k].length ? ' <span class="muted">· test</span>' : nt ? ' <span class="muted">· part test</span>' : '') + '</td><td>' + a.n + '</td><td>' + a.w + '</td>'
+        + '<td class="' + (a.pnl >= 0 ? 'good' : 'bad') + '">' + sweetSign(a.pnl, 2) + '</td><td>' + sweetSign(a.roi, 0) + '%</td></tr>';
+    });
+    h += '</tbody></table></div>';
+  }
+  // latest bets
+  if (all.length) {
+    h += '<div class="wx-card"><div class="wx-card-ttl">Latest bets</div><div class="wx-card-sub">Newest first</div>'
+      + '<table class="wx-tbl"><thead><tr><th>Race</th><th>Odds</th><th>Result</th><th>£1</th></tr></thead><tbody>';
+    all.slice(-25).reverse().forEach(function(r) {
+      h += '<tr><td><b>' + esc(r.name) + '</b><br><span class="muted">' + srchDate(r.date) + ' · ' + esc(courseName(r.course)) + ' ' + esc(r.time) + '</span></td>'
+        + '<td>' + r.odds.toFixed(2) + '</td><td>' + (r.won ? '<span class="good">Won</span>' : r.placed ? 'Placed' : '<span class="muted">Lost</span>') + '</td>'
+        + '<td class="' + (r.pnl >= 0 ? 'good' : 'bad') + '">' + sweetSign(r.pnl, 2) + '</td></tr>';
+    });
+    h += '</tbody></table></div>';
+  }
+  h += '</div>';
+  el.innerHTML = h;
+  if (all.length >= 2) drawSweetChart(document.getElementById('vswChart'), all, from, 'Value + Sweet Spot');
 }
 
 function renderConfTab() {
