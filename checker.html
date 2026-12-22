@@ -265,7 +265,7 @@
   <div style="min-width:0">
     <h1>Formintel <b>Results</b></h1>
     <div class="hdr-sub" id="subtitle">No data loaded</div>
-    <div style="font-family:var(--mono);font-size:.55rem;color:var(--mt);margin-top:2px">checker v13.0 · 22 Dec 2026</div>
+    <div style="font-family:var(--mono);font-size:.55rem;color:var(--mt);margin-top:2px">checker v13.1 · 22 Dec 2026</div>
   </div>
   <div style="display:flex;align-items:center;gap:6px;flex-shrink:0">
     <button id="sync-btn" class="hdr-btn" onclick="pushToServer(true)" title="Save to Server" style="display:none">⬆️ Sync</button>
@@ -3992,21 +3992,38 @@ function renderEachWayTab() {
 // (price taken × chance at the closing price) − 1. If a rule finds horses that
 // are too big, that comes out above zero. Closing prices: Betfair SP from the
 // late-money recorder, or the last look before the off.
+var CLOSE_WHY = {}, CLOSE_N = {};      // races with no usable closing price, and where the logged ones went
 function closeBets() {
-  var D = LATE.data, ix = {}, out = [];
+  var D = LATE.data, ix = {}, out = [], first = '';
+  CLOSE_WHY = {}; CLOSE_N = { logged: 0, used: 0, notrec: 0, nores: 0, noprice: 0, late: 0 };
   if (!D) return out;
   (D.races || []).forEach(function(R) {
-    if (!R || !R.r || R.ph !== 'done') return;
-    var act = R.r.filter(function(x){ return x.w !== -1; });
-    var c = act.map(function(x){ return +x.sp || 0; }), q = fiFairChances(c), bsp = !!q;
-    if (!q) { c = act.map(function(x){ return x.p ? +x.p[4] || 0 : 0; }); q = fiFairChances(c); }
-    if (!q) return;
+    if (!R || !R.r) return;
+    if (!first || R.d < first) first = R.d;
+    if (R.ph !== 'done') { CLOSE_WHY[R.d + '|' + R.t + '|' + courseKey(R.c)] = 'nores'; return; }
+    var k0 = R.d + '|' + R.t + '|' + courseKey(R.c);
+    CLOSE_WHY[k0] = 'noprice';
+    // Runners with a result only. Betfair doesn't always send an SP for every
+    // horse: one without it takes its last recorded price, rather than the
+    // whole race being thrown away as it was in v13.0.
+    var act = R.r.filter(function(x){ return x.w === 0 || x.w === 1; });
+    var late = function(x){ return x.p ? +x.p[4] || +x.p[3] || 0 : 0; };
+    var nSp = act.filter(function(x){ return x.sp > 1; }).length, bsp = nSp > act.length / 2;
+    var c = act.map(function(x){ return bsp && x.sp > 1 ? +x.sp : late(x) || (x.p ? +x.p[2] || +x.p[1] || 0 : 0); });
+    if (!bsp && !act.every(function(x){ return late(x) > 1; })) return;   // nothing near the off
+    var q = fiFairChances(c), book = c.reduce(function(t, x){ return t + (x > 1 ? 1 / x : 0); }, 0);
+    if (!q || book < 0.9 || book > 1.25) return;
+    delete CLOSE_WHY[k0];
     var by = {}; act.forEach(function(x, i){ by[normHorse(x.h)] = { q: q[i], c: c[i] }; });
     ix[R.d + '|' + R.t + '|' + courseKey(R.c)] = { by: by, bsp: bsp };
   });
   (loadedLog || []).forEach(function(e) {
-    var R = ix[(e.date || '') + '|' + (e.time || '') + '|' + courseKey(e.course)], A = e.actual || [];
-    if (!R || !A.length || (e.pm != null && e.pm < 1)) return;       // priced at or after the off: no test
+    var ek = (e.date || '') + '|' + (e.time || '') + '|' + courseKey(e.course), R = ix[ek], A = e.actual || [];
+    if (!A.length || !first || (e.date || '') < first) return;
+    CLOSE_N.logged++;
+    if (!R) { CLOSE_N[CLOSE_WHY[ek] || 'notrec']++; return; }
+    if (e.pm != null && e.pm < 1) { CLOSE_N.late++; return; }        // priced at or after the off: no test
+    CLOSE_N.used++;
     (e.predictions || []).forEach(function(p, i) {
       var k = p.odds > 1 ? R.by[normHorse(p.name)] : null;
       if (!k) return;
@@ -4072,6 +4089,9 @@ function renderCloseTab() {
   h += '<div class="lm-card"><div class="lm-h">By when the price was taken</div><div class="lm-s">Top picks only.</div><div class="lm-tw"><table class="lm-tbl"><tr><th></th><th>Bets</th><th>Shortened</th><th>Edge</th><th>Likely range</th></tr>'
     + tb.map(function(t){ var a = closeAgg(all.filter(function(b){ return b.top && t[1](b); })); return '<tr><td class="k">' + t[0] + '</td><td>' + a.n + '</td>' + (a.n ? '<td>' + Math.round(a.short) + '%</td><td class="v">' + sweetSign(a.e) + '%</td><td>' + (a.n > 1 ? sweetSign(a.lo) + ' to ' + sweetSign(a.hi) : '—') + '</td>' : '<td>—</td><td>—</td><td>—</td>') + '</tr>'; }).join('') + '</table></div></div>';
   var nb = all.filter(function(b){ return b.top; }), nBsp = nb.filter(function(b){ return b.bsp; }).length;
+  var N = CLOSE_N, gone = [['the recorder didn\'t have the race', N.notrec], ['no result recorded', N.nores], ['no closing price', N.noprice], ['logged price taken at or after the off', N.late]]
+    .filter(function(x){ return x[1]; }).map(function(x){ return x[1].toLocaleString('en-GB') + ' ' + x[0]; });
+  h += '<div class="lm-foot">Of ' + N.logged.toLocaleString('en-GB') + ' races logged since recording began, ' + N.used.toLocaleString('en-GB') + ' are used' + (gone.length ? '. Left out: ' + gone.join(', ') : '') + '.</div>';
   h += '<div class="lm-foot">' + nb.length.toLocaleString('en-GB') + ' races over ' + Object.keys(days).length + ' days matched. Closing price: ' + (nBsp === nb.length ? 'Betfair SP' : nBsp ? 'Betfair SP for ' + nBsp + ' races, otherwise the last price before the off' : 'the last price before the off')
     + '. Edge is before commission. The logged price is what you could back at, usually a shade under the middle of the market, so doing nothing clever scores a little below zero: compare with "Every runner". '
     + '<a href="#" onclick="lateRefresh();return false" style="color:var(--g)">Refresh</a></div></div>';
