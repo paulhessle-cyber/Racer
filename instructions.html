@@ -516,7 +516,7 @@ body{font-family:"IBM Plex Sans",sans-serif;background:var(--bg);color:var(--tex
     <div class="step-num">1</div>
     <div class="step-body">
       <h3>Load multiple meetings</h3>
-      <p>Load PDFs from different meetings for the day. The Lucky 15 selects one horse from each of four different races across different meetings.</p>
+      <p>Today's meetings load by themselves on the Races tab. The Lucky 15 picks one horse from each of four different races that are still to run.</p>
     </div>
   </div>
 
@@ -524,7 +524,7 @@ body{font-family:"IBM Plex Sans",sans-serif;background:var(--bg);color:var(--tex
     <div class="step-num">2</div>
     <div class="step-body">
       <h3>Set your stake and bet type</h3>
-      <p>Tap <strong style="color:var(--white)">LUCKY 15</strong> in the navigation. Enter your stake per unit, choose WIN or E/W (each way), and if E/W select ¼ or ⅕ place terms to match your bookmaker.</p>
+      <p>Tap <strong style="color:var(--white)">LUCKY 15</strong> in the navigation. Enter your stake per unit, choose WIN or E/W (each way). For E/W, AUTO uses each race's standard place terms; pick ¼ or ⅕ if your bookmaker's are different.</p>
       <div class="tip">💡 For E/W: your total stake is 30× the unit (15 win bets + 15 place bets). A £0.50 E/W unit = £15 total stake.</div>
     </div>
   </div>
@@ -533,7 +533,7 @@ body{font-family:"IBM Plex Sans",sans-serif;background:var(--bg);color:var(--tex
     <div class="step-num">3</div>
     <div class="step-body">
       <h3>Tap ⚡ Find Best Lucky 15</h3>
-      <p>The smart strategy picks one horse from each odds band — keeping the combination balanced and realistic:</p>
+      <p>To win, it picks two horses at 2.5–4.5 and two at 4.5–8.0 with the best chance for their price. Each way, it picks the four best each-way chances instead: horses likely to place at a price that makes it worthwhile.</p>
     </div>
   </div>
 
@@ -551,8 +551,8 @@ body{font-family:"IBM Plex Sans",sans-serif;background:var(--bg);color:var(--tex
     </div>
     <div class="l15-leg">
       <div class="l15-leg-n">Leg 3</div>
-      <div class="l15-horse">GREAT DAVID <span class="badge" style="font-size:.52rem;padding:1px 5px;border:1px solid var(--border);color:var(--muted)">LONG</span></div>
-      <div class="l15-detail">Chester 13:30 · 14.0 odds</div>
+      <div class="l15-horse">GREAT DAVID <span class="badge" style="font-size:.52rem;padding:1px 5px;border:1px solid var(--border);color:var(--muted)">SHORT</span></div>
+      <div class="l15-detail">Chester 13:30 · 3.8 odds</div>
     </div>
     <div class="l15-leg">
       <div class="l15-leg-n">Leg 4</div>
@@ -561,13 +561,13 @@ body{font-family:"IBM Plex Sans",sans-serif;background:var(--bg);color:var(--tex
     </div>
   </div>
 
-  <div style="font-family:var(--mono);font-size:.65rem;color:var(--muted);margin:-8px 0 20px">SHORT = 5/2–4s · MID = 4/1–10s · LONG = 10/1+ · Each from a different race</div>
+  <div style="font-family:var(--mono);font-size:.65rem;color:var(--muted);margin:-8px 0 20px">SHORT = 2.5–4.5 · MID = 4.5–8.0 · Each from a different race</div>
 
   <div class="step">
     <div class="step-num">4</div>
     <div class="step-body">
-      <h3>Read the Min/Max return table</h3>
-      <p>The scenario table shows the actual worst and best case return for each number of winners — not a probability-weighted average. "3 winners: £74 – £607" means the worst 3-winner combination returns £74 (all 3 short ones won) and the best returns £607 (including the long shot).</p>
+      <h3>Read the returns table</h3>
+      <p>For each number of winners it shows how likely that is, and the least and most you'd get back. With the four above, three winners returns between £130 (if Cape Coral is the loser) and £217 (if Kingston Hill is). The figure above the table is the average return, and the chance of making a profit.</p>
     </div>
   </div>
 
@@ -575,7 +575,7 @@ body{font-family:"IBM Plex Sans",sans-serif;background:var(--bg);color:var(--tex
     <div class="step-num">5</div>
     <div class="step-body">
       <h3>Save as Bet</h3>
-      <p>Tap <strong style="color:var(--white)">💾 Save as Bet</strong> at the bottom of the card. A file downloads automatically. Import it into the Results Dashboard → Bets tab to track your P&L after the races.</p>
+      <p>Tap <strong style="color:var(--white)">💾 Save as Bet</strong> at the bottom of the card. It appears in the Results Dashboard → Bets tab on the same phone, where Auto-settle fills in the results after the races.</p>
     </div>
   </div>
 </div>
@@ -622,7 +622,7 @@ body{font-family:"IBM Plex Sans",sans-serif;background:var(--bg);color:var(--tex
   <div class="section-label">Analysis</div>
   <h2>Results Dashboard</h2>
 
-  <p style="margin-bottom:20px;font-size:.88rem">Open the <a href="https://paulhessle-cyber.github.io/Racer/tracker.html" target="_blank" style="color:var(--green)">Results Dashboard</a> and import your exported JSON file to access five tabs:</p>
+  <p style="margin-bottom:20px;font-size:.88rem">Open the <a href="https://paulhessle-cyber.github.io/Racer/checker.html" target="_blank" style="color:var(--green)">Results Dashboard</a> and import your exported JSON file to access five tabs:</p>
 
   <table class="sym-table">
     <thead><tr><th>Tab</th><th>What it shows</th></tr></thead>
@@ -641,7 +641,7 @@ body{font-family:"IBM Plex Sans",sans-serif;background:var(--bg);color:var(--tex
       </tr>
       <tr>
         <td class="sym-name">Bets 💰</td>
-        <td class="sym-desc">Track Lucky 15 and Placepot bets. Import bet files saved from the predictor. Calculates actual returns automatically for Lucky 15s. Shows P&L over time for each bet type.</td>
+        <td class="sym-desc">Track Lucky 15 and Placepot bets. Lucky 15s saved in the predictor appear here by themselves. Calculates actual returns automatically for Lucky 15s. Shows P&L over time for each bet type.</td>
       </tr>
       <tr>
         <td class="sym-name">Insights 🔬</td>

@@ -57,6 +57,21 @@ var FIPlog = (function(){
     return log;
   }
 
+  // One entry per race. Until app v14.0 a result saved by hand after the race
+  // had auto-logged went in as a second entry, so the race counted twice. Keeps
+  // the auto-logged one: it was judged on the last prediction before the off.
+  function unique(log) {
+    var at = {}, out = [], dropped = 0;
+    (log || []).forEach(function(e){
+      if (!(e && e.course && e.date && e.time)) { out.push(e); return; }
+      var id = String(e.course).toLowerCase().replace(/\([^)]*\)/g, '').replace(/[^a-z0-9]/g, '') + '|' + e.date + '|' + e.time;
+      if (at[id] === undefined) { at[id] = out.length; out.push(e); return; }
+      dropped++;
+      if (e.autoLogged && !out[at[id]].autoLogged) out[at[id]] = e;
+    });
+    return { log: out, dropped: dropped };
+  }
+
   // Write the whole log (same contract as the old savePredLog). Returns true/false.
   function writeChunks(log) {
     lastErr = null;
@@ -149,6 +164,7 @@ var FIPlog = (function(){
   }
 
   return {
+    unique: unique,
     read: function(){
       migrate();
       var log = readChunks();

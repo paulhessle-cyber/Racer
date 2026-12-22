@@ -116,6 +116,151 @@ function fiSweetSpot(race, odds) {
   return odds >= FI_SWEET.min && odds < FI_SWEET.max && fiSweetRace(race);
 }
 
+// ── Place chances and each-way bets (22 Dec 2026) ───────────────────────────
+// Shared by both apps. Fitted and checked on 1,774 complete British and Irish
+// races (28 Sep - 12 Dec 2026, starting prices): horses given a 55% chance of
+// placing placed 55% of the time, 31% placed 32%, 15% placed 15%. The formula
+// the app used before spread the places evenly over the field, so it gave
+// 17-34 shots 22% (they placed 15%) and 2.0-3.0 shots 51% (they placed 68%).
+function fiIsHandicap(title) { return /\bh'?cap\b|handicap|nursery/i.test(String(title || '')); }
+
+// Bookmakers' standard each-way terms: places paid, and the share of the odds
+// (frac 5 = a fifth). Four places are for handicaps of 16 or more only.
+function fiPlaceTerms(n, hcap) {
+  if (!(n >= 5)) return { places: 1, frac: 1 };        // win only
+  if (n < 8) return { places: 2, frac: 4 };
+  if (hcap && n >= 16) return { places: 4, frac: 4 };
+  if (hcap && n >= 12) return { places: 3, frac: 4 };
+  return { places: 3, frac: 5 };
+}
+
+// Win chances from prices with the margin taken off by the power method (k
+// such that the chances add up to 1); null unless every runner has a price.
+function fiFairChances(odds) {
+  if (!odds || odds.length < 2) return null;
+  for (var i = 0; i < odds.length; i++) if (!(odds[i] > 1)) return null;
+  var lo = 0.2, hi = 5, k = 1, it, s;
+  for (it = 0; it < 60; it++) {
+    k = (lo + hi) / 2; s = 0;
+    for (i = 0; i < odds.length; i++) s += Math.pow(1 / odds[i], k);
+    if (s > 1) lo = k; else hi = k;
+  }
+  var p = odds.map(function (o) { return Math.pow(1 / o, k); });
+  s = p.reduce(function (a, b) { return a + b; }, 0);
+  return p.map(function (x) { return x / s; });
+}
+
+// Each runner's chance of finishing in the first `places`, from every
+// runner's win chance: work down the places, each one going to the horses
+// left in proportion to their win chances (Harville), with the chances evened
+// out more for each place down. Without that evening-out favourites place too
+// often on paper: a beaten favourite has often run no race at all.
+var FI_PLACE_POW = [1, 0.80, 0.62, 0.52];
+var FI_PLACE_MAX = 0.97;   // horses fall, or run no race: those given 94%+ placed 93% of the time
+function _fiPlaceTables(win) {
+  var P = FI_PLACE_POW.map(function (e) { return win.map(function (p) { return Math.pow(Math.max(p || 0, 1e-6), e); }); });
+  return { P: P, T: P.map(function (a) { return a.reduce(function (x, y) { return x + y; }, 0); }) };
+}
+function fiPlaceChances(win, places) {
+  var n = win.length, k = Math.min(places || 1, 4, n);
+  if (k >= n) return win.map(function () { return 1; });
+  var t = _fiPlaceTables(win), P = t.P, T = t.T;
+  var out = P[0].map(function (p) { return p / T[0]; }), first = out.slice(), a, b, c, d;
+  if (k < 2) return out;
+  for (a = 0; a < n; a++) {
+    for (b = 0; b < n; b++) {
+      if (b === a) continue;
+      var pb = first[a] * P[1][b] / (T[1] - P[1][a]);
+      out[b] += pb;
+      if (k < 3) continue;
+      for (c = 0; c < n; c++) {
+        if (c === a || c === b) continue;
+        var pc = pb * P[2][c] / (T[2] - P[2][a] - P[2][b]);
+        out[c] += pc;
+        if (k < 4) continue;
+        for (d = 0; d < n; d++) {
+          if (d === a || d === b || d === c) continue;
+          out[d] += pc * P[3][d] / (T[3] - P[3][a] - P[3][b] - P[3][c]);
+        }
+      }
+    }
+  }
+  return out.map(function (x) { return Math.min(FI_PLACE_MAX, x); });
+}
+// The chance that at least one of the runners at `idxs` places
+function fiPlaceAny(win, places, idxs) {
+  var n = win.length, k = Math.min(places || 1, 4, n), skip = {};
+  idxs.forEach(function (i) { skip[i] = 1; });
+  if (k >= n || n - Object.keys(skip).length < k) return 1;
+  var t = _fiPlaceTables(win);
+  function none(depth, used, prob) {                  // every place goes to one of the others
+    if (depth === k) return prob;
+    var left = t.T[depth], s = 0, i;
+    used.forEach(function (u) { left -= t.P[depth][u]; });
+    for (i = 0; i < n; i++) if (!skip[i] && used.indexOf(i) < 0) s += none(depth + 1, used.concat(i), prob * t.P[depth][i] / left);
+    return s;
+  }
+  return Math.min(0.99, 1 - none(0, [], 1));
+}
+
+// The lowest price at which an each-way bet breaks even: p and P are the
+// chances of winning and of placing
+function fiEachWayFrom(p, P, frac) { return (2 - P * (1 - 1 / frac)) / (p + P / frac); }
+// What £1 each way (£2) returns per £1 on average at price o
+function fiEachWayValue(p, P, frac, o) { return (p * o + P * (1 + (o - 1) / frac)) / 2; }
+
+// Roughly what a bookmaker's starting price would be for each runner, from the
+// win chances: the chances evened out until they add up to 100% plus 2% a
+// runner, as SPs did on the same 1,774 races (half the real SPs were within 2%
+// of this, nine in ten within 7%). The margin falls hardest on bigger prices
+// and on races with a dominant favourite: SPs averaged 91% of the fair price
+// at 2.0-3.0, 84% at 5.0-8.0 and 80% at 8.0-13.0.
+var FI_BOOK_MARGIN = 0.0204;
+function fiBookPrices(win) {
+  var total = 1 + FI_BOOK_MARGIN * win.length, lo = 0.3, hi = 1, e = 1, it, s, i;
+  for (it = 0; it < 50; it++) {
+    e = (lo + hi) / 2; s = 0;
+    for (i = 0; i < win.length; i++) s += Math.pow(win[i], e);
+    if (s > total) lo = e; else hi = e;
+  }
+  return win.map(function (p) { return Math.max(1.01, Math.pow(p, -e)); });
+}
+
+// ── The each-way rule (set 22 Dec 2026) ─────────────────────────────────────
+// A bookmaker's place terms are fixed by the number of runners, not by how
+// open the race is, so where one or two horses dominate, the place half of an
+// each-way bet on another fancied one can be worth more than it costs. Taken
+// here: runners at 2.5-16.0 in a fully priced race of 5 or more whose each-way
+// bet breaks even at a price a bookmaker might really offer: no more than 10%
+// over its usual price (fiBookPrices), and 95% or less of Betfair's.
+// On the 1,774 races that was 255 runners, 3 or 4 a day: 68% placed (66%
+// expected). They returned +1% at SP (the sums expected -5%), +5% at 5% over
+// SP and +8% at 10% over (+2% expected), give or take 14. So it only pays at
+// the break-even price or bigger, which means an early price that beats the
+// SP. (The results file doesn't say which races were handicaps, so that test
+// had 3 places at a fifth throughout; the bigger terms in handicaps of 12 or
+// more bring in a few more.)
+var FI_EW = { min: 2.5, max: 16, cut: 0.95, over: 1.10, setOn: '2026-12-22', testFrom: '2026-12-22' };
+// runners: [{ name, odds }]; returns one row per runner that qualifies:
+// { i, name, odds, p, P, from (break-even price), book (a bookmaker's likely
+// price), places, frac, edgeField }
+// edgeField: one runner fewer would mean fewer places (or a win-only race)
+// all: every runner, whether it qualifies or not; ownTerms: { places, frac }
+// when the bookmaker's terms aren't the standard ones
+function fiEachWayPicks(runners, title, all, ownTerms) {
+  var n = (runners || []).length, terms = ownTerms || fiPlaceTerms(n, fiIsHandicap(title));
+  if (terms.places < 2) return [];
+  var win = fiFairChances(runners.map(function (r) { return +r.odds || 0; }));
+  if (!win) return [];
+  var pl = fiPlaceChances(win, terms.places), bk = fiBookPrices(win), fewer = fiPlaceTerms(n - 1, fiIsHandicap(title));
+  return runners.map(function (r, i) {
+    return { i: i, name: r.name, odds: +r.odds, p: win[i], P: pl[i], from: fiEachWayFrom(win[i], pl[i], terms.frac), book: bk[i],
+             places: terms.places, frac: terms.frac, edgeField: fewer.places < terms.places, runners: n };
+  }).filter(function (x) {
+    return all || (x.odds >= FI_EW.min && x.odds <= FI_EW.max && x.from <= FI_EW.cut * x.odds && x.from <= FI_EW.over * x.book);
+  });
+}
+
 // WMO weather codes (what Open-Meteo returns) -> icon + words
 function fiWxCode(code) {
   var c = +code;

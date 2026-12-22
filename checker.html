@@ -265,7 +265,7 @@
   <div style="min-width:0">
     <h1>Formintel <b>Results</b></h1>
     <div class="hdr-sub" id="subtitle">No data loaded</div>
-    <div style="font-family:var(--mono);font-size:.55rem;color:var(--mt);margin-top:2px">checker v12.0 · 11 Dec 2026</div>
+    <div style="font-family:var(--mono);font-size:.55rem;color:var(--mt);margin-top:2px">checker v13.0 · 22 Dec 2026</div>
   </div>
   <div style="display:flex;align-items:center;gap:6px;flex-shrink:0">
     <button id="sync-btn" class="hdr-btn" onclick="pushToServer(true)" title="Save to Server" style="display:none">⬆️ Sync</button>
@@ -281,6 +281,8 @@
   <button class="tab-btn" onclick="showTab('search')">🔍 Search</button>
   <button class="tab-btn" onclick="showTab('sweet')">📈 Sweet Spot</button>
   <button class="tab-btn" onclick="showTab('vsweet')">💎 Value + Sweet Spot</button>
+  <button class="tab-btn" onclick="showTab('close')">🏁 Closing Price</button>
+  <button class="tab-btn" onclick="showTab('ew')">⚖️ Each-way</button>
   <button class="tab-btn" onclick="showTab('late')">⚡ Late Money</button>
   <button class="tab-btn" onclick="showTab('bets')">💰 Bets</button>
   <button class="tab-btn" onclick="showTab('insights')">🔬 Insights</button>
@@ -298,8 +300,8 @@
   <!-- Import shown before data loads -->
 </div>
 
-<script src="plog.js?v=6.4"></script>
-<script src="courses.js?v=1.1"></script>
+<script src="plog.js?v=6.5"></script>
+<script src="courses.js?v=1.2"></script>
 <script>
 var LOG_KEY = 'rq_pred_log_v1';
 var loadedLog = null;
@@ -314,7 +316,14 @@ function fmt(n){ return (n>=0?'+':'')+n.toFixed(2); }
 
 // The log is stored compressed by month (plog.js, shared with the predictor).
 function tryLocalStorage() {
-  try { var d = FIPlog.read(); if (Array.isArray(d) && d.length) return d; } catch(e){}
+  try {
+    var d = FIPlog.read();
+    if (Array.isArray(d) && d.length) {
+      var u = FIPlog.unique(d);                       // a race saved twice counted twice
+      if (u.dropped) FIPlog.write(u.log);
+      return u.log;
+    }
+  } catch(e){}
   return null;
 }
 
@@ -382,6 +391,8 @@ function showTab(tab) {
   if (tab === 'sweet') renderSweetTab();
   if (tab === 'vsweet') renderValueSweetTab();
   if (tab === 'late') renderLateTab();
+  if (tab === 'close') renderCloseTab();
+  if (tab === 'ew') renderEachWayTab();
 }
 
 function resetData(){ loadedLog=null; currentFilter='all'; document.getElementById('tab-bar').style.display='none'; ['sync-btn','syncid-btn'].forEach(function(i){var b=document.getElementById(i); if(b) b.style.display='none';}); renderImport(); }
@@ -419,11 +430,13 @@ function renderAll() {
   app.innerHTML =
     '<div class="tab-content active" id="tab-overview">' + renderOverview(sorted,total,wins,places,losses,avgRank,maxStreak) + '</div>' +
     '<div class="tab-content" id="tab-backtest">' + renderBacktest(sorted) + '</div>' +
-    '<div class="tab-content" id="tab-races" id="tab-races"></div>' +
+    '<div class="tab-content" id="tab-races"></div>' +
     '<div class="tab-content" id="tab-search"></div>' +
     '<div class="tab-content" id="tab-sweet"></div>' +
     '<div class="tab-content" id="tab-vsweet"></div>' +
     '<div class="tab-content" id="tab-late"></div>' +
+    '<div class="tab-content" id="tab-close"></div>' +
+    '<div class="tab-content" id="tab-ew"></div>' +
     '<div class="tab-content" id="tab-bets"></div>' +
     '<div class="tab-content" id="tab-insights"></div>' +
     '<div class="tab-content" id="tab-bf"></div>' +
@@ -867,7 +880,7 @@ function renderBacktest(sorted) {
   h += '<div class="bt-card">';
   h += '<div class="bt-title">Confidence Threshold Finder</div>';
   h += '<div style="font-family:var(--mono);font-size:.65rem;color:var(--mt);margin-bottom:12px">';
-  h += 'Which confidence cutoff produces the best ROI on your 205 races?</div>';
+  h += 'Which confidence cutoff produces the best ROI on your ' + sorted.length.toLocaleString('en-GB') + ' races? The best one is partly luck, so expect it to do less well from here.</div>';
   h += '<div id="bt-threshold"></div>';
   h += '</div>';
 
@@ -1006,7 +1019,7 @@ function runDefaultBacktest(sorted) {
   var orEl = document.getElementById('bt-odds-range');
   if (orEl) {
     var ranges = [
-      {label:'Evens–2/1', min:1.5, max:3.0},
+      {label:'1/2–2/1',  min:1.5, max:3.0},
       {label:'2/1–4/1',   min:3.0, max:5.0},
       {label:'4/1–6/1',   min:5.0, max:7.0},
       {label:'6/1–10/1',  min:7.0, max:11.0},
@@ -1044,6 +1057,10 @@ function mini2(label, val, col) {
 }
 
 // ── Race log tab ─────────────────────────────────────────────
+// A rating as a whole %: the app saves 34 for 34% (this tab showed 3400%)
+function asPct(v) { return Math.round(v > 0 && v < 1 ? v * 100 : v); }
+var _racesShown = 100;
+function moreRaces() { _racesShown += 200; renderRaces(); }
 function renderRaces() {
   if (!loadedLog) return;
   var el = document.getElementById('tab-races');
@@ -1068,7 +1085,7 @@ function renderRaces() {
     h += '<div style="text-align:center;padding:30px;color:var(--mt);font-family:var(--mono);font-size:.75rem">No '+currentFilter+' results yet</div>';
   }
 
-  filtered.forEach(function(entry,idx){
+  filtered.slice(0, _racesShown).forEach(function(entry,idx){
     var cls   = classify(entry);
     var badge = cls==='win'   ? '<span class="race-badge badge-win">✓ Win</span>'
               : cls==='place' ? '<span class="race-badge badge-place">◎ Place</span>'
@@ -1081,15 +1098,15 @@ function renderRaces() {
     var chips  = preds.slice(0,5).map(function(p,i){
       var iW=actual[0]&&p.name===actual[0],iP=actual.indexOf(p.name)>-1;
       var cc=iW?' is-winner':iP?' is-placed':'';
-      var sc=p.score?' '+Math.round(p.score*100)+'%':'';
+      var sc=p.score?' '+asPct(p.score)+'%':'';
       return '<span class="pred-chip'+cc+'">'+(i+1)+'. '+esc(p.name)+sc+'</span>';
     }).join('');
 
     var course=[entry.course,entry.time,entry.dist].filter(Boolean).join(' · ');
-    var conf = entry.topPickConf ? Math.round(entry.topPickConf*100)+'%' : '—';
+    var conf = entry.topPickConf ? asPct(entry.topPickConf)+'%' : '—';
     var odds = entry.topPickOdds ? entry.topPickOdds.toFixed(1) : '—';
 
-    h += '<div class="race-card '+cls+'" style="animation-delay:'+(idx*.03)+'s">';
+    h += '<div class="race-card '+cls+'" style="animation-delay:'+(Math.min(idx, 12)*.03)+'s">';
     h += '<div class="race-top"><div><div class="race-name">'+esc(course)+'</div>';
     h += '<div class="race-meta">'+esc(entry.date||'')+(entry.going?' · '+esc(entry.going):'')+' · Conf '+conf+' · Odds '+odds+'</div></div>'+badge+'</div>';
     h += '<div class="race-body">';
@@ -1100,7 +1117,9 @@ function renderRaces() {
     h += '</div></div>';
   });
 
-  h += '</div><button class="reset-btn" onclick="resetData()">↩ Load Different File</button>';
+  h += '</div>';
+  if (filtered.length > _racesShown) h += '<button class="lm-btn" style="display:block;margin:0 auto 14px" onclick="moreRaces()">Show more (' + (filtered.length - _racesShown).toLocaleString('en-GB') + ' older)</button>';
+  h += '<button class="reset-btn" onclick="resetData()">↩ Load Different File</button>';
   el.innerHTML = h;
 }
 
@@ -1201,6 +1220,31 @@ function importBetFile(input) {
 }
 
 // ── L15 return calculation ────────────────────────────
+// The stake on each of the 15 bets (30 each way)
+function l15Unit(bet) { return bet.unit > 0 ? bet.unit : (bet.stake || 0) / (bet.isEW ? 30 : 15); }
+// Work out a Lucky 15 whose legs all have results. Auto-settle marked each
+// leg's result but not the won/placed flags this reads, so every one it
+// settled came back as £0, winners included.
+function settleL15(bet) {
+  (bet.legs || []).forEach(function(l) {
+    if (l.result === 'won' || l.result === 'placed' || l.result === 'lost') { l.won = l.result === 'won'; l.placed = l.result !== 'lost'; }
+  });
+  bet.pending = (bet.legs || []).some(function(l){ return !l.result || l.result === 'pending'; });
+  if (bet.pending) { bet.actualReturn = 0; bet.profit = -bet.stake; return; }
+  bet.actualReturn = calcL15Return(bet.legs, l15Unit(bet), bet.isEW, bet.placeFrac || 0.25);
+  bet.profit = Math.round((bet.actualReturn - bet.stake) * 100) / 100;
+}
+// Put right the ones already settled wrongly
+function repairBets() {
+  var log = getBetLog(), n = 0;
+  log.forEach(function(b) {
+    if (b.type !== 'l15' || b.pending || !(b.legs || []).some(function(l){ return l.autoSettled; })) return;
+    var was = b.actualReturn; settleL15(b);
+    if (Math.abs((was || 0) - b.actualReturn) > 0.005) n++;
+  });
+  if (n) saveBetLog(log);
+  return n;
+}
 function calcL15Return(legs, unit, isEW, placeFrac) {
   // legs: array of {odds, won, placed} — 4 items
   // Returns actual cash back
@@ -1208,7 +1252,7 @@ function calcL15Return(legs, unit, isEW, placeFrac) {
   var n   = legs.length;
   var wo  = legs.map(function(l){ return l.won ? l.odds : 0; });
   var po  = legs.map(function(l){
-    return (l.won || l.placed) ? (l.odds - 1) * placeFrac + 1 : 0;
+    return (l.won || l.placed) ? (l.odds - 1) * (l.placeFrac || placeFrac) + 1 : 0;   // its own race's terms, if saved
   });
 
   function combos(arr, size) {
@@ -1248,7 +1292,9 @@ function openAddBet(type) {
   var isL15 = type === 'l15';
   var legs  = isL15 ? 4 : 6;
   var html  = buildBetModal(type, legs, null);
+  betModalType = 'win'; betModalPlace = 'quarter'; legResults = {};
   showModal(html);
+  setBetType(betModalType); setBetPlace(betModalPlace);
 }
 
 function buildBetModal(type, legs, existing) {
@@ -1324,7 +1370,12 @@ function resultBtn(idx, val, label, active) {
 }
 
 var betModalType = 'win';
-var betModalPlace = 'quarter';
+var betModalPlace = 'quarter';      // 'mixed' = each leg keeps its own race's terms
+function betTerms(bet) {
+  var f = {}; (bet.legs || []).forEach(function(l){ f[l.placeFrac || bet.placeFrac || 0.25] = 1; });
+  var k = Object.keys(f);
+  return k.length > 1 ? 'mixed' : +k[0] === 0.2 ? 'fifth' : 'quarter';
+}
 
 function setBetType(t) {
   betModalType = t;
@@ -1368,6 +1419,7 @@ function saveBet(type) {
   var date   = document.getElementById('bet-date').value || new Date().toISOString().slice(0,10);
   var stake  = parseFloat(document.getElementById('bet-stake').value) || 1;
   var legs   = [];
+  var was = editingBetId ? getBetLog().filter(function(b){ return b.id === editingBetId; })[0] : null;
 
   for (var i = 0; i < nLegs; i++) {
     var nameEl = document.getElementById('leg-name-' + i);
@@ -1375,8 +1427,15 @@ function saveBet(type) {
     var name   = nameEl ? nameEl.value.trim() : '';
     var odds   = oddsEl ? (parseFloat(oddsEl.value) || 0) : 0;
     var result = legResults[i] || 'pending';
-    legs.push({ name:name, odds:odds, result:result,
-                won: result==='won', placed: result==='placed'||result==='won' });
+    var leg = { name:name, odds:odds, result:result,
+                won: result==='won', placed: result==='placed'||result==='won' };
+    var old = was && was.legs ? was.legs[i] : null;
+    if (old && old.name === name) {                    // the same horse: keep its race and terms
+      if (old.course) { leg.course = old.course; leg.time = old.time; }
+      if (old.places) leg.places = old.places;
+      if (old.placeFrac && betModalPlace === 'mixed') leg.placeFrac = old.placeFrac;
+    }
+    legs.push(leg);
   }
 
   var actualReturn = 0;
@@ -1423,11 +1482,12 @@ function editBet(id) {
   if (!bet) return;
   editingBetId = id;
   betModalType  = bet.isEW ? 'ew' : 'win';
-  betModalPlace = bet.placeFrac === 0.2 ? 'fifth' : 'quarter';
+  betModalPlace = betTerms(bet);
   // Pre-fill legResults
   legResults = {};
-  bet.legs.forEach(function(l, i){ legResults[i] = l.result || 'pending'; });
   showModal(buildBetModal(bet.type, bet.legs.length, bet));
+  bet.legs.forEach(function(l, i){ legResults[i] = l.result || 'pending'; });
+  setBetType(betModalType); setBetPlace(betModalPlace);
 }
 
 function deleteBet(id) {
@@ -1493,7 +1553,10 @@ function buildResultIndex() {
   (loadedLog || []).forEach(function(e){
     var act = e.actual || [];
     if (!act.length) return;
-    var placesKnown = act.length >= 3;
+    // All the placed horses are known when as many are logged as there are
+    // places: 2 in a race of 5 to 7 (it always wanted 3, so each-way legs in
+    // small fields were never settled)
+    var fs = e.fieldSize || (e.predictions || []).length, placesKnown = act.length >= (fs >= 8 ? 3 : fs >= 5 ? 2 : 1);
     var seen = {};
     act.forEach(function(nm, i){
       var k = normHorse(nm);
@@ -1561,8 +1624,9 @@ function autoSettleBets(silent) {
       }
       // 'lost' from an incomplete frame is certain for a win bet, but for
       // each-way we can't tell a beaten horse from a placed one.
-      if (m.rec.result === 'lost' && !m.rec.placesKnown && bet.isEW) {
-        ambiguous.push(leg.name + ' — place unknown (race logged without a full frame)');
+      // (nor in a big handicap paying four places, as the log has the first three)
+      if (m.rec.result === 'lost' && bet.isEW && (!m.rec.placesKnown || (leg.places || 0) > 3)) {
+        ambiguous.push(leg.name + (m.rec.placesKnown ? ' — not in the first 3, but 4th paid too' : ' — place unknown (race logged without a full frame)'));
         if (wasAuto) { leg.result = 'pending'; leg.autoSettled = false; changed = true; }
         return;
       }
@@ -1575,12 +1639,10 @@ function autoSettleBets(silent) {
     if (!changed) return;
     betsChanged++;
     // Recompute the bet's standing
-    bet.pending = (bet.legs || []).some(function(l){ return !l.result || l.result === 'pending'; });
-    if (!bet.pending && bet.type === 'l15' && typeof calcL15Return === 'function') {
-      try {
-        bet.actualReturn = calcL15Return(bet.legs, bet.unit, bet.isEW, bet.placeFrac);
-        bet.profit = Math.round((bet.actualReturn - bet.stake) * 100) / 100;
-      } catch(err) {}
+    if (bet.type === 'l15') settleL15(bet);
+    else {
+      bet.legs.forEach(function(l){ if (l.autoSettled) { l.won = l.result === 'won'; l.placed = l.result === 'won' || l.result === 'placed'; } });
+      bet.pending = bet.legs.some(function(l){ return !l.result || l.result === 'pending'; });
     }
     // Placepot returns are dividend-based, so they still need entering by hand.
   });
@@ -1619,12 +1681,15 @@ function renderBets() {
   var el = document.getElementById('tab-bets');
   if (!el) return;
 
+  repairBets();
   var log  = getBetLog().sort(function(a,b){ return (b.date||'').localeCompare(a.date||''); });
   var l15s = log.filter(function(b){ return b.type==='l15'; });
   var pps  = log.filter(function(b){ return b.type==='placepot'; });
 
-  var totalStaked   = log.reduce(function(s,b){ return s+b.stake; }, 0);
-  var totalReturned = log.reduce(function(s,b){ return s+(b.pending?0:b.actualReturn); }, 0);
+  // Bets still running aren't losses yet, so they're left out until they settle
+  var done = log.filter(function(b){ return !b.pending; }), nOpen = log.length - done.length;
+  var totalStaked   = done.reduce(function(s,b){ return s+b.stake; }, 0);
+  var totalReturned = done.reduce(function(s,b){ return s+b.actualReturn; }, 0);
   var totalProfit   = totalReturned - totalStaked;
   var roi           = totalStaked ? Math.round(totalProfit/totalStaked*100) : 0;
 
@@ -1649,17 +1714,17 @@ h += '<div style="display:flex;gap:8px;margin-bottom:16px">';
 
   if (!log.length) {
     h += '<div style="text-align:center;padding:30px 20px;color:var(--mt);font-family:var(--mono);font-size:.72rem;line-height:2">'
-      + 'No bets yet.<br>Import a bet file from the Predictor above, or tap + Lucky 15 to add manually.</div>';
+      + 'No bets yet.<br>A Lucky 15 saved in the Predictor on this device appears here. Or tap + Lucky 15 to add one.</div>';
     el.innerHTML = h;
     return;
   }
 
   // Summary stats
   h += '<div style="display:grid;grid-template-columns:repeat(2,1fr);gap:8px;margin-bottom:16px">';
-  h += betStat('Total Staked',    '£' + totalStaked.toFixed(2),  'var(--mt)');
+  h += betStat('Staked' + (nOpen ? ' (' + nOpen + ' still running)' : ''), '£' + totalStaked.toFixed(2),  'var(--mt)');
   h += betStat('Total Returned',  '£' + totalReturned.toFixed(2),'var(--blue)');
   var pCol = totalProfit>=0 ? 'var(--green)' : 'var(--red)';
-  h += betStat('Overall P&L',     (totalProfit>=0?'+':'')+'£'+Math.abs(totalProfit).toFixed(2), pCol);
+  h += betStat('Overall P&L',     (totalProfit>=0?'+':'−')+'£'+Math.abs(totalProfit).toFixed(2), pCol);
   h += betStat('ROI',             (roi>=0?'+':'')+roi+'%', pCol);
   h += '</div>';
 
@@ -1702,14 +1767,15 @@ function betStat(label, val, col) {
 }
 
 function typeBlock(label, bets) {
-  var staked   = bets.reduce(function(s,b){return s+b.stake;},0);
-  var returned = bets.filter(function(b){return !b.pending;}).reduce(function(s,b){return s+b.actualReturn;},0);
+  var done     = bets.filter(function(b){return !b.pending;});
+  var staked   = done.reduce(function(s,b){return s+b.stake;},0);
+  var returned = done.reduce(function(s,b){return s+b.actualReturn;},0);
   var profit   = returned - staked;
   var col      = profit>=0 ? 'var(--green)' : 'var(--red)';
   return '<div style="background:var(--sf);border:1px solid var(--bd);border-radius:8px;padding:12px">'
     + '<div style="font-family:var(--mono);font-size:.6rem;color:var(--mt);margin-bottom:6px">' + label + ' (' + bets.length + ')</div>'
     + '<div style="font-family:var(--sans);font-weight:800;font-size:1.4rem;color:' + col + '">'
-    + (profit>=0?'+':'')+'£'+Math.abs(profit).toFixed(2) + '</div>'
+    + (profit>=0?'+':'−')+'£'+Math.abs(profit).toFixed(2) + '</div>'
     + '<div style="font-family:var(--mono);font-size:.58rem;color:var(--mt)">£'+staked.toFixed(2)+' staked</div>'
     + '</div>';
 }
@@ -1787,13 +1853,13 @@ function buildBetCard(bet) {
   h += '<div style="font-family:var(--mono);font-size:.6rem;color:var(--mt);margin-top:2px">'
     + '£' + bet.stake.toFixed(2) + ' staked'
     + (isL15 ? ' · ' + (bet.isEW ? 'E/W' : 'Win') : '')
-    + (isL15 && bet.isEW ? ' · ' + (bet.placeFrac===0.2?'1/5':'1/4') : '')
+    + (isL15 && bet.isEW ? ' · ' + ({ quarter: '1/4', fifth: '1/5', mixed: 'each race\'s terms' })[betTerms(bet)] : '')
     + '</div>';
   h += '</div>';
   h += '<div style="text-align:right">';
   if (!bet.pending) {
     h += '<div style="font-family:var(--sans);font-weight:800;font-size:1.5rem;color:'+pCol+'">'
-      + (profit>=0?'+':'') + '£' + Math.abs(profit).toFixed(2) + '</div>';
+      + (profit>=0?'+':'−') + '£' + Math.abs(profit).toFixed(2) + '</div>';
     h += '<div style="font-family:var(--mono);font-size:.58rem;color:var(--mt)">£'+bet.actualReturn.toFixed(2)+' returned</div>';
   } else {
     h += '<div style="font-family:var(--mono);font-size:.65rem;color:var(--gold)">In progress</div>';
@@ -1847,8 +1913,8 @@ function distBand(f) {
 function goingBand(g) {
   if (!g) return 'Unknown';
   var gl = g.toLowerCase();
-  if (gl.indexOf('firm') > -1 || gl.indexOf('fast') > -1) return 'Firm/Fast';
   if (gl.indexOf('good to firm') > -1 || gl.indexOf('standard to fast') > -1) return 'Gd-Firm';
+  if (gl.indexOf('firm') > -1 || gl.indexOf('fast') > -1) return 'Firm/Fast';
   if (gl.indexOf('good to soft') > -1 || gl.indexOf('standard to slow') > -1) return 'Gd-Soft';
   if (gl.indexOf('good') > -1 || gl.indexOf('standard') > -1) return 'Good/Std';
   if (gl.indexOf('soft') > -1 || gl.indexOf('slow') > -1) return 'Soft/Slow';
@@ -1864,51 +1930,19 @@ function fieldBand(runners) {
   return '16+ runners';
 }
 
-function analyseByDimension(log, keyFn, label) {
-  var groups = {};
+// For each group: races, winners, and the winners expected from the prices
+// (wxExpected). z = how many standard errors apart they are.
+function analyseByDimension(log, keyFn) {
+  var g = {};
   log.forEach(function(e) {
-    var k = keyFn(e);
-    if (!k || k === 'Unknown') return;
-    if (!groups[k]) groups[k] = { n:0, wins:0, placed:0, rankSum:0, rankCount:0 };
-    groups[k].n++;
-    if (e.topPickWon)    groups[k].wins++;
-    if (e.topPickPlaced) groups[k].placed++;
-    if (e.winnerRank > 0) { groups[k].rankSum += e.winnerRank; groups[k].rankCount++; }
+    var k = keyFn(e), q = wxExpected(e);
+    if (!k || k === 'Unknown' || !(q > 0)) return;
+    var x = g[k] = g[k] || { key: k, n: 0, w: 0, exp: 0, v: 0, pnl: 0 };
+    x.n++; x.exp += q; x.v += q * (1 - q);
+    if (e.topPickWon) { x.w++; x.pnl += (e.topPickOdds || 1) - 1; } else x.pnl -= 1;
   });
-
-  var results = [];
-  var totalWinRate = log.length ? log.filter(function(e){return e.topPickWon;}).length / log.length : 0;
-
-  Object.keys(groups).forEach(function(k) {
-    var g = groups[k];
-    if (g.n < 5) return; // need at least 5 races to be meaningful
-    var winRate   = g.wins / g.n;
-    var placeRate = (g.wins + g.placed) / g.n;
-    var avgRank   = g.rankCount ? g.rankSum / g.rankCount : 0;
-    var vsAvg     = winRate - totalWinRate; // how much better/worse than average
-    results.push({ key:k, n:g.n, wins:g.wins, winRate:winRate, placeRate:placeRate, avgRank:avgRank, vsAvg:vsAvg });
-  });
-
-  results.sort(function(a,b){ return b.vsAvg - a.vsAvg; });
-  return results;
-}
-
-function generateRecommendation(dim, result, totalWinRate) {
-  var wr   = Math.round(result.winRate * 100);
-  var avg  = Math.round(totalWinRate * 100);
-  var diff = wr - avg;
-  var ar   = result.avgRank ? result.avgRank.toFixed(1) : '—';
-
-  if (diff >= 8) {
-    return 'Model performs well here (+' + diff + '% vs average). '
-      + 'Consider increasing weight for ' + dim + '-related features when in this category.';
-  } else if (diff <= -8) {
-    return 'Model underperforms here (' + diff + '% vs average, avg winner rank ' + ar + '). '
-      + 'Consider reducing confidence in this category or adding it as a filter in the Lucky 15.';
-  } else if (diff <= -5 && result.avgRank > 3) {
-    return 'Slightly below average with winner often ranking ' + ar + ' — model is not finding the right horse here. Worth reviewing.';
-  }
-  return 'Within normal range — no significant adjustment needed.';
+  return Object.keys(g).map(function(k){ var x = g[k]; x.z = x.v ? (x.w - x.exp) / Math.sqrt(x.v) : 0; return x; })
+    .filter(function(x){ return x.n >= 20; });
 }
 
 function renderInsights() {
@@ -1925,107 +1959,38 @@ function renderInsights() {
     return;
   }
 
-  var totalWinRate = log.filter(function(e){return e.topPickWon;}).length / log.length;
   var h = '<div style="padding:16px">';
-
-  // Header
-  h += '<div style="font-family:var(--mono);font-size:.62rem;text-transform:uppercase;'
-    + 'letter-spacing:2px;color:var(--green);margin-bottom:4px">🔬 Retrain Suggestions</div>';
-  h += '<div style="font-family:var(--mono);font-size:.65rem;color:var(--mt);margin-bottom:16px;line-height:1.6">'
-    + log.length + ' races analysed · Overall win rate: ' + Math.round(totalWinRate*100) + '% · '
-    + 'Baseline for all comparisons</div>';
-
-  // ── Dimension analyses ──────────────────────────────────
-  var dimensions = [
-    {
-      label: 'Distance',
-      fn: function(e){ return distBand(parseDist(e.dist)); },
-      advice: 'Distance wins (dw) and class rating (or) features'
-    },
-    {
-      label: 'Going',
-      fn: function(e){ return goingBand(e.going); },
-      advice: 'Going preference (gw) feature in the model'
-    },
-    {
-      label: 'Odds Range',
-      fn: function(e){
-        var o = e.topPickOdds || 0;
-        if (!o) return null;
-        if (o < 2.5)  return 'Odds-on (<5/2)';
-        if (o < 4.0)  return '5/2–3/1';
-        if (o < 6.0)  return '4/1–5/1';
-        if (o < 10.0) return '6/1–9/1';
-        return '10/1+';
-      },
-      advice: 'Market agreement filter and confidence threshold'
-    },
-    {
-      label: 'Confidence Band',
-      fn: function(e){
-        var c = (e.topPickConf || 0);
-        if (c < 0.15) return '<15%';
-        if (c < 0.20) return '15–20%';
-        if (c < 0.25) return '20–25%';
-        if (c < 0.30) return '25–30%';
-        if (c < 0.40) return '30–40%';
-        return '40%+';
-      },
-      advice: 'Calibration multipliers — run Calibrate Now in Setup after seeing this'
-    },
-    {
-      label: 'Course',
-      fn: function(e){ return e.course ? courseName(e.course) : null; },
-      advice: 'Course win stats (cw) feature — consider course-specific model'
-    }
+  h += '<div class="wx-intro">Where Formintel\'s top pick did better or worse than its price said it should. <b>Exp.</b> is how often it should have won going by the prices; '
+    + '<b>A/E</b> is winners ÷ expected, so 1.00 is spot on. A group is only marked when it\'s further out than luck would usually explain. Groups under 20 races are left out.</div>';
+  var dims = [
+    { label: 'Type of race', fn: function(e){ var t = fiRaceType(sweetRaceOf(e)); return t === 'aw' ? 'All-weather' : t === 'jumps' ? 'Jumps' : 'Flat turf'; } },
+    { label: 'Runners', fn: function(e){ return fieldBand(e.fieldSize || (e.predictions || []).length); } },
+    { label: 'Distance', fn: function(e){ return distBand(parseDist(e.dist)); } },
+    { label: 'Going', fn: function(e){ return goingBand(e.going); } },
+    { label: 'Price of the top pick', fn: function(e){ var o = e.topPickOdds || 0; return !(o > 1) ? null : o < 2 ? 'Odds-on' : o < 3 ? '2.0–2.9' : o < 4 ? '3.0–3.9' : o < 6 ? '4.0–5.9' : '6.0 or more'; } },
+    { label: 'Its rating', fn: function(e){ var c = asPct(e.topPickConf || 0); return c < 20 ? 'Under 20%' : c < 30 ? '20–29%' : c < 40 ? '30–39%' : c < 50 ? '40–49%' : '50% or more'; } },
+    { label: 'Course', fn: function(e){ return e.course ? courseName(e.course) : null; } }
   ];
-
-  dimensions.forEach(function(dim) {
-    var results = analyseByDimension(log, dim.fn, dim.label);
-    if (!results.length) return;
-
-    h += '<div style="background:var(--sf);border:1px solid var(--bd);border-radius:10px;'
-      + 'padding:14px;margin-bottom:12px">';
-    h += '<div style="font-family:var(--mono);font-size:.62rem;text-transform:uppercase;'
-      + 'letter-spacing:2px;color:var(--mt);margin-bottom:10px">' + dim.label + '</div>';
-
-    results.forEach(function(r) {
-      var wr    = Math.round(r.winRate * 100);
-      var avg   = Math.round(totalWinRate * 100);
-      var diff  = wr - avg;
-      var col   = diff >= 6 ? 'var(--green)' : diff <= -6 ? 'var(--red)' : 'var(--mt)';
-      var icon  = diff >= 6 ? '▲' : diff <= -6 ? '▼' : '—';
-      var barW  = Math.min(Math.round(r.winRate / 0.6 * 100), 100);
-      var avgW  = Math.min(Math.round(totalWinRate / 0.6 * 100), 100);
-      var rec   = generateRecommendation(dim.label, r, totalWinRate);
-
-      h += '<div style="margin-bottom:10px;padding-bottom:10px;border-bottom:1px solid rgba(var(--ov-rgb),.04)">';
-      // Row header
-      h += '<div style="display:flex;justify-content:space-between;align-items:baseline;margin-bottom:4px">';
-      h += '<span style="font-family:var(--mono);font-size:.7rem;color:var(--text)">'
-        + esc(r.key) + ' <span style="color:var(--mt);font-size:.58rem">(' + r.n + ' races)</span></span>';
-      h += '<span style="font-family:var(--mono);font-size:.7rem;color:' + col + '">'
-        + icon + ' ' + wr + '% <span style="font-size:.58rem;color:var(--mt)">vs ' + avg + '% avg</span></span>';
-      h += '</div>';
-      // Bar
-      h += '<div style="position:relative;height:8px;background:rgba(var(--ov-rgb),.04);border-radius:4px;margin-bottom:5px">';
-      h += '<div style="position:absolute;left:0;top:0;height:100%;width:' + barW + '%;'
-        + 'background:' + col + ';opacity:.5;border-radius:4px"></div>';
-      // Average line
-      h += '<div style="position:absolute;left:' + avgW + '%;top:-2px;width:2px;height:12px;'
-        + 'background:rgba(var(--ov-rgb),.4);border-radius:1px"></div>';
-      h += '</div>';
-      // Recommendation
-      h += '<div style="font-family:var(--mono);font-size:.6rem;color:var(--mt);line-height:1.5">'
-        + rec + '</div>';
-      if (diff >= 6 || diff <= -6) {
-        h += '<div style="font-family:var(--mono);font-size:.58rem;color:rgba(var(--ov-rgb),.3);'
-          + 'margin-top:3px">→ Affects: ' + esc(dim.advice) + '</div>';
-      }
-      h += '</div>';
-    });
-
-    h += '</div>';
+  var res = dims.map(function(d){ return { label: d.label, rows: analyseByDimension(log, d.fn) }; }).filter(function(d){ return d.rows.length; });
+  var nG = 0, hits = [];
+  res.forEach(function(d){ d.rows.forEach(function(x){ nG++; if (Math.abs(x.z) >= 2) hits.push({ d: d.label, x: x }); }); });
+  // about 1 group in 22 is two standard errors out by luck alone
+  var luck = Math.max(1, Math.round(nG / 22));
+  hits.sort(function(a, b){ return Math.abs(b.x.z) - Math.abs(a.x.z); });
+  var one = function(k){ return '<b>' + esc(k.x.key) + '</b> (' + k.x.w + ' won, ' + k.x.exp.toFixed(0) + ' expected)'; };
+  h += '<div class="sw-verdict">' + (!hits.length ? 'None of the ' + nG + ' groups is further out than luck would explain. The top pick does as well as its price says wherever you look.'
+      : hits.length + ' of the ' + nG + ' groups ' + (hits.length === 1 ? 'is' : 'are') + ' further out than usual, and about ' + luck + ' would be by luck alone, so '
+        + (hits.length <= luck * 1.5 + 1 ? 'there\'s nothing here to act on yet.' : 'one or two may be real.')
+        + ' Furthest out: ' + hits.slice(0, 3).map(one).join(', ') + '.') + '</div>';
+  res.forEach(function(d) {
+    d.rows.sort(d.label === 'Course' ? function(a, b){ return b.n - a.n; } : function(a, b){ return b.w / b.exp - a.w / a.exp; });
+    var show = d.label === 'Course' ? d.rows.slice(0, 25) : d.rows;
+    h += '<div class="wx-card"><div class="wx-card-ttl">' + d.label + '</div>' + (show.length < d.rows.length ? '<div class="wx-card-sub">The 25 with the most races</div>' : '')
+      + '<table class="wx-tbl"><thead><tr><th></th><th>Races</th><th>Won</th><th>Exp.</th><th>A/E</th></tr></thead><tbody>'
+      + show.map(function(x) {
+          var cls = Math.abs(x.z) < 2 ? 'muted' : x.z > 0 ? 'good' : 'bad';
+          return '<tr><td>' + esc(x.key) + '</td><td>' + x.n + '</td><td><strong>' + Math.round(100 * x.w / x.n) + '%</strong></td><td>' + Math.round(100 * x.exp / x.n) + '%</td><td class="' + cls + '">' + (x.w / x.exp).toFixed(2) + '</td></tr>';
+        }).join('') + '</tbody></table></div>';
   });
 
   // ── Winner rank analysis ──────────────────────────────
@@ -2064,41 +2029,11 @@ function renderInsights() {
     var missedPct = Math.round(rankDist[5] / rankTotal * 100);
     h += '<div style="margin-top:10px;padding-top:10px;border-top:1px solid rgba(var(--ov-rgb),.06);'
       + 'font-family:var(--mono);font-size:.63rem;color:var(--mt);line-height:1.7">';
-    if (top2pct >= 50) {
-      h += '✓ Winner is in your top 2 picks ' + top2pct + '% of the time — model is ranking well.';
-    } else {
-      h += '⚠ Winner only in top 2 picks ' + top2pct + '% of the time — model ranking needs work.';
-    }
-    if (missedPct > 30) {
-      h += ' ' + missedPct + '% of winners not in your top 5 at all — consider expanding predictions shown.';
-    }
+    h += 'The winner is in the top 2 picks ' + top2pct + '% of the time, and outside the top 5 ' + missedPct + '% of the time.';
     h += '</div>';
     h += '</div>';
   }
 
-  // ── Overall recommendation summary ───────────────────
-  h += '<div style="background:rgba(var(--g-rgb),.05);border:1px solid rgba(var(--g-rgb),.2);'
-    + 'border-radius:10px;padding:14px;margin-bottom:12px">';
-  h += '<div style="font-family:var(--mono);font-size:.62rem;text-transform:uppercase;'
-    + 'letter-spacing:2px;color:var(--green);margin-bottom:10px">📋 Retrain Checklist</div>';
-
-  var steps = [
-    'Export your results JSON from the Predictor (⬇ Export Results JSON button)',
-    'Open the Trainer app and load your racing CSV',
-    'Retrain — the model will rebuild with your latest data',
-    'If specific going types are underperforming, check you have enough CSV rows for those conditions',
-    'Run Calibrate Now in the Predictor Setup tab after loading the new model',
-    'Log another 30+ races and re-check this Insights tab'
-  ];
-
-  steps.forEach(function(step, i) {
-    h += '<div style="display:flex;gap:10px;margin-bottom:8px">';
-    h += '<span style="font-family:var(--mono);font-size:.65rem;color:var(--green);flex-shrink:0">' + (i+1) + '.</span>';
-    h += '<span style="font-family:var(--mono);font-size:.65rem;color:var(--mt);line-height:1.5">' + step + '</span>';
-    h += '</div>';
-  });
-
-  h += '</div>';
   h += '</div>'; // padding wrap
 
   el.innerHTML = h;
@@ -2552,9 +2487,11 @@ function renderValueTab() {
     return (a.date+a.time) < (b.date+b.time) ? -1 : 1;
   });
 
-  // Split into races with valuePick logged vs without
-  var vpRaces  = sorted.filter(function(e){ return e.valuePick; });
-  var allRaces = sorted;
+  // The rule changed on 20 Oct 2026. Before that every race had a value pick
+  // (the biggest gap in the top 3); mixing the two hid how today's rule does.
+  var VAL_FROM = '2026-10-20';
+  var oldVp = sorted.filter(function(e){ return e.valuePick && (e.date || '') < VAL_FROM; });
+  var vpRaces = sorted.filter(function(e){ return e.valuePick && (e.date || '') >= VAL_FROM; });
 
   var h = '<div style="padding:16px">';
 
@@ -2564,9 +2501,8 @@ function renderValueTab() {
     h += '<div style="font-size:2rem;margin-bottom:10px">💰</div>';
     h += '<div style="font-family:var(--mono);font-size:.75rem;color:var(--text);margin-bottom:8px">No value pick data yet</div>';
     h += '<div style="font-family:var(--mono);font-size:.65rem;color:var(--mt);line-height:1.6">';
-    h += 'The 💰 VALUE badge was added in v4.0 (10 Jun 2026).<br>';
-    h += 'Value picks are tracked automatically as you log races.<br><br>';
-    h += 'Upload a results JSON from races logged after that date to see analysis here.';
+    h += 'Nothing logged yet with the current rule (from 20 Oct 2026).<br>';
+    h += 'Value picks are tracked automatically as races are logged.';
     h += '</div></div>';
     h += '</div>';
     el.innerHTML = h;
@@ -2579,16 +2515,6 @@ function renderValueTab() {
   var vpRet     = vpWins.reduce(function(s,e){ return s + (e.valuePickOdds||0); }, 0);
   var vpPnl     = vpRet - vpRaces.length;
   var vpRoi     = vpPnl / vpRaces.length * 100;
-  // Each-way ROI (assume 1/4 odds, 3 places for fields 8+)
-  var vpEwWins  = vpWins.length; var vpEwPlaces = vpPlaced.length;
-  var vpEwRet   = vpWins.reduce(function(s,e){
-    return s + (e.valuePickOdds||0) + ((e.valuePickOdds-1)*0.25 + 1); // win part + place part
-  }, 0) + vpPlaced.reduce(function(s,e){
-    return s + ((e.valuePickOdds-1)*0.25 + 1); // place part only
-  }, 0);
-  var vpEwPnl   = vpEwRet - vpRaces.length * 2; // 2 stakes per race (win + place)
-  var vpEwRoi   = vpEwPnl / (vpRaces.length * 2) * 100;
-
   // Top pick stats over same period for comparison
   var r1Wins    = vpRaces.filter(function(e){ return e.topPickWon; });
   var r1Ret     = r1Wins.reduce(function(s,e){ return s + (e.topPickOdds||0); }, 0);
@@ -2609,7 +2535,7 @@ function renderValueTab() {
 
   // Header
   h += '<div style="font-family:var(--mono);font-size:.65rem;color:var(--mt);margin-bottom:14px">';
-  h += 'Tracking the 💰 VALUE badge — within the model\u2019s top 3, the runner with the biggest model-vs-market edge. ';
+  h += 'The 💰 VALUE badge since 20 Oct: a horse in the top 3 whose chance × price comes to 1.05 or more. ';
   h += vpRaces.length + ' races · ' + vpWins.length + ' wins · ' + vpPlaced.length + ' places (placed without winning).';
   h += '</div>';
 
@@ -2635,14 +2561,6 @@ function renderValueTab() {
   h += statCard('🏆 RANK 1', r1Wins.length, vpRaces.length, r1Pnl, r1Roi, !vpBetter && r1Roi > favRoi);
   h += statCard('📊 FAVOURITE', favWins.length, vpRaces.length, favPnl, favRoi, false);
   h += '</div>';
-  // Each-way addendum
-  h += '<div style="background:var(--card);border:1px solid var(--bd);border-radius:8px;padding:10px 12px;margin-bottom:14px;font-family:var(--mono);font-size:.68rem">';
-  h += '<span style="color:var(--mt)">💰 Value pick each-way (1/4 odds, 3 places): </span>';
-  h += '<strong style="color:' + (vpEwRoi>=0?'var(--g)':'var(--re)') + '">' + (vpEwRoi>=0?'+':'') + Math.round(vpEwRoi) + '% ROI</strong>';
-  h += '<span style="color:var(--mt)"> · ' + (vpEwWins+vpEwPlaces) + ' returns from ' + vpRaces.length + ' bets';
-  h += ' (' + vpEwWins + ' wins + ' + vpEwPlaces + ' places only)</span>';
-  h += '</div>';
-
   // ── Model's pick (v7.0+): races where the model's own choice differed
   // from the market-calibrated top pick. Is the model worth trusting?
   var mpRaces = sorted.filter(function(e){ return e.modelPickName && e.modelPickOdds > 1; });
@@ -2666,15 +2584,13 @@ function renderValueTab() {
   // ── Verdict ──────────────────────────────────────────────────────────────
   h += '<div style="background:var(--card);border:1px solid var(--bd);border-radius:8px;padding:12px;margin-bottom:14px;font-family:var(--mono);font-size:.7rem">';
   h += '<div style="color:var(--mt);font-size:.6rem;letter-spacing:1px;margin-bottom:6px">VERDICT</div>';
-  if (vpRaces.length < 30) {
-    h += '<span style="color:var(--gold)">⚠ Sample too small (' + vpRaces.length + ' races) — need 50+ for reliable conclusions. Keep logging.</span>';
-  } else if (vpRoi > r1Roi && vpRoi > 0) {
-    h += '<span style="color:var(--g)">✓ Value picking is outperforming both rank 1 and the favourite. The edge appears real at this sample size — consider using it as your primary pick.</span>';
-  } else if (vpRoi > r1Roi && vpRoi <= 0) {
-    h += '<span style="color:var(--gold)">Value picking loses less than rank 1 but is still negative ROI. The theory is working directionally but hasn\u2019t flipped positive yet.</span>';
-  } else if (vpRoi <= r1Roi) {
-    h += '<span style="color:var(--re)">✗ Value picking is NOT outperforming rank 1 at this sample. The rank 1 strategy is better here — or both are losing and the market is just better than the model.</span>';
-  }
+  // allowing for luck: the range the true return is likely to be in
+  var vpA = sweetAgg(vpRaces.map(function(e){ return { won: e.valuePickWon, odds: e.valuePickOdds || 0, pnl: e.valuePickWon ? (e.valuePickOdds || 1) - 1 : -1 }; }));
+  var rng = sweetSign(vpA.lo, 0) + '% to ' + sweetSign(vpA.hi, 0) + '%';
+  if (vpA.n < 100) h += '<span style="color:var(--gold)">Too early to judge: ' + vpA.n + ' bets. Anything from ' + rng + ' is plausible.</span>';
+  else if (vpA.lo > 0) h += '<span style="color:var(--g)">✅ Paying: even the low end of the likely range (' + rng + ') is a profit.</span>';
+  else if (vpA.hi < 0) h += '<span style="color:var(--re)">❌ Not paying: the whole likely range (' + rng + ') is a loss.</span>';
+  else h += 'Undecided: the likely range (' + rng + ') still spans profit and loss. The 🏁 Closing Price tab gives a quicker answer.';
   h += '</div>';
 
   // ── When value pick differs from rank 1 ─────────────────────────────────
@@ -2693,6 +2609,12 @@ function renderValueTab() {
     h += '</div>';
     h += '<div style="font-family:var(--mono);font-size:.6rem;color:var(--mt);margin-top:4px">This is the purest test — races where the value pick made a different call to the model\u2019s top pick.</div>';
     h += '</div>';
+  }
+
+  if (oldVp.length) {
+    var oW = oldVp.filter(function(e){ return e.valuePickWon; }), oP = oW.reduce(function(t, e){ return t + (e.valuePickOdds || 0); }, 0) - oldVp.length;
+    h += '<div style="font-family:var(--mono);font-size:.62rem;color:var(--mt);line-height:1.6;margin-bottom:14px">Before 20 Oct a different rule picked one in every race: ' + oldVp.length + ' bets, ' + oW.length + ' won, '
+      + (oP >= 0 ? '+' : '−') + Math.abs(Math.round(oP / oldVp.length * 100)) + '%. Not counted above.</div>';
   }
 
   // ── Rolling 20-race trend ────────────────────────────────────────────────
@@ -3532,9 +3454,12 @@ function setDutchCourseFilter(c) {
 // ══ CONFIDENCE PREDICTOR TAB ══════════════════════════════════════════════════
 // Rebuilt from the log rather than needing its own record: a race "qualified"
 // if the model's top pick was more than CONF_GAP points clear of the second,
-// which is exactly the rule the app uses. So this shows full history from day
-// one, not just from when the feature was added.
-var CONF_GAP = 20;
+// which is exactly the rule the app uses: more than 30 points since app v7.0
+// (5 Oct 2026), when its percentages were spread out, and more than 20 before.
+// (This tab stayed at 20 until v13.0, so it counted horses the app never
+// listed.) It shows full history, not just from when the feature was added.
+var CONF_GAP = 30;
+function confNeeds(e) { return (e.predictions || [])[0] && e.predictions[0].raw !== undefined ? 30 : 20; }
 
 function confGap(e) {
   var p = e.predictions || [];
@@ -3602,14 +3527,14 @@ function loadLate() {
     if (d && d._notInstalled) { LATE.err = 'notInstalled'; LATE.data = null; }
     else if (!d || d._err || d.error || !d.races) { LATE.err = (d && (d._err || d.error)) || 'The server sent back nothing usable.'; }
     else { LATE.data = d; LATE.at = Date.now(); LATE.err = ''; }
-    if (currentTab === 'late') renderLateBody();
+    if (currentTab === 'late') renderLateBody(); else if (currentTab === 'close') renderCloseTab();
   }).catch(function() {
     LATE.loading = false;
     LATE.err = 'Couldn\'t reach the server. Check the connection and tap Refresh.';
-    if (currentTab === 'late') renderLateBody();
+    if (currentTab === 'late') renderLateBody(); else if (currentTab === 'close') renderCloseTab();
   });
 }
-function lateRefresh() { LATE.at = 0; LATE.err = ''; renderLateTab(); }
+function lateRefresh() { LATE.at = 0; LATE.err = ''; if (currentTab === 'close') { LATE.data = null; renderCloseTab(); } else renderLateTab(); }
 
 // Each price's share of the race's book (so a 100% or 104% book reads alike)
 function lateChances(prices) {
@@ -3843,7 +3768,7 @@ function sweetAgg(rows) {
   var se = n > 1 ? Math.sqrt(ss / (n - 1) / n) : 0;
   return { n: n, w: w, pnl: pnl, roi: n ? 100 * mean : 0, odds: n ? odds / n : 0, lo: 100 * (mean - 1.96 * se), hi: 100 * (mean + 1.96 * se) };
 }
-function sweetSign(x, dp) { return (x >= 0 ? '+' : '−') + Math.abs(x).toFixed(dp == null ? 1 : dp); }
+function sweetSign(x, dp) { var t = Math.abs(x).toFixed(dp == null ? 1 : dp); return (+t === 0 ? '' : x > 0 ? '+' : '−') + t; }
 
 function renderSweetTab() {
   var el = document.getElementById('tab-sweet');
@@ -3980,6 +3905,179 @@ function drawSweetChart(box, rows, from, what) {
   hit.addEventListener('pointermove', at); hit.addEventListener('pointerdown', at); hit.addEventListener('pointerleave', off);
 }
 
+// ── Each-way ────────────────────────────────────────────────────────────────
+// The rule in courses.js (FI_EW): horses whose each-way bet breaks even at a
+// price a bookmaker might really offer. Worked out for every logged race from
+// the prices saved with its prediction, with the places from its result.
+// Handicaps of 16 or more pay four places and the log keeps the first three,
+// so they're left out.
+function ewBets() {
+  var out = [], left = 0;
+  (loadedLog || []).forEach(function(e) {
+    var P = e.predictions || [], A = e.actual || [], n = P.length;
+    if (n < 5 || !A.length || (e.fieldSize && e.fieldSize !== n)) return;
+    var picks = fiEachWayPicks(P.map(function(p){ return { name: p.name, odds: +p.odds || 0 }; }), e.title || '');
+    if (!picks.length) return;
+    var k = picks[0].places;
+    if (k > 3 || A.length < k) { left += picks.length; return; }
+    picks.forEach(function(x) {
+      var ix = A.slice(0, k).indexOf(x.name);
+      out.push({ date: e.date || '', time: e.time || '', course: e.course || '', name: x.name, n: n, x: x, won: ix === 0, pl: ix > -1 });
+    });
+  });
+  out.sort(function(a, b){ return (a.date + a.time) < (b.date + b.time) ? -1 : 1; });
+  return { bets: out, left: left };
+}
+// Return per £1 staked each way, at price o
+function ewReturn(b, o) { return ((b.won ? o : 0) + (b.pl ? 1 + (o - 1) / b.x.frac : 0)) / 2 - 1; }
+function ewAgg(rows, price) {
+  var n = rows.length, t = 0, ss = 0, exp = 0;
+  var v = rows.map(function(b){ var o = price(b.x), r = ewReturn(b, o); t += r; exp += fiEachWayValue(b.x.p, b.x.P, b.x.frac, o) - 1; return r; });
+  var m = n ? t / n : 0;
+  v.forEach(function(r){ ss += (r - m) * (r - m); });
+  var se = n > 1 ? Math.sqrt(ss / (n - 1) / n) : 0;
+  return { n: n, roi: 100 * m, exp: n ? 100 * exp / n : 0, lo: 100 * (m - 1.96 * se), hi: 100 * (m + 1.96 * se) };
+}
+function renderEachWayTab() {
+  var el = document.getElementById('tab-ew');
+  if (!el) return;
+  if (typeof fiEachWayPicks !== 'function') { el.innerHTML = '<div class="pad muted">The rule didn\'t load — refresh the page.</div>'; return; }
+  var D = ewBets(), all = D.bets, from = FI_EW.testFrom;
+  var test = all.filter(function(b){ return b.date >= from; }), before = all.filter(function(b){ return b.date < from; });
+  var usual = function(x){ return x.book; }, plus = function(x){ return 1.1 * x.book; }, bf = function(x){ return x.odds; }, need = function(x){ return x.from; };
+  var frac = function(rows, k){ return rows.length ? Math.round(100 * rows.reduce(function(t, b){ return t + (k === 'pl' ? (b.pl ? 1 : 0) : b.x[k]); }, 0) / rows.length) : 0; };
+  function card(cls, title, rows, empty) {
+    if (!rows.length) return '<div class="sw-card ' + cls + '"><div class="sw-k">' + title + '</div><div class="sw-sub">' + empty + '</div></div>';
+    return '<div class="sw-card ' + cls + '"><div class="sw-k">' + title + '</div><div class="sw-big">' + frac(rows, 'pl') + '% placed</div>'
+      + '<div class="sw-sub">' + frac(rows, 'P') + '% expected · ' + rows.length + ' bets<br>' + rows.filter(function(b){ return b.won; }).length + ' won</div></div>';
+  }
+  var h = '<div class="pad"><div class="wx-intro">Where one or two horses dominate a race, a bookmaker\'s each-way terms can be too generous on another fancied one. This is the app\'s <b>⚖️ Each-way value</b> card and the <b>Each-way</b> item on the Plus List: '
+    + 'horses whose each-way bet breaks even at a price a bookmaker might really offer. Set on 22 Dec from results up to 12 Dec, most of which are in your log too, so the races from 22 Dec are the clean test.</div>'
+    + '<div class="sw-cards">' + card('test', 'From 22 Dec · the test', test, 'Nothing logged yet — they\'ll appear here as results come in.')
+    + card('', 'Before 22 Dec', before, 'None in this log.') + '</div>';
+  var rows = test.length >= 30 ? test : all, A = ewAgg(rows, usual), B = ewAgg(rows, plus);
+  if (rows.length) {
+    var v = (rows === test ? 'The test so far, ' : 'Every race logged, ') + A.n + ' bets: ' + (A.n < 200 ? 'too early to judge the returns.'
+      : A.lo > 0 ? '✅ paying even at bookmakers\' usual prices.' : A.hi < 0 ? '❌ at bookmakers\' usual prices the whole likely range is a loss, so it needs a better price.' : 'undecided at bookmakers\' usual prices.');
+    h += '<div class="sw-verdict">' + v + ' At the usual price: ' + sweetSign(A.roi, 0) + '% (likely range ' + sweetSign(A.lo, 0) + '% to ' + sweetSign(A.hi, 0) + '%); at 10% better: ' + sweetSign(B.roi, 0) + '%.'
+      + ' <span class="muted">Bookmakers\' prices are estimated from Betfair\'s; what you\'d get depends on the price you took.</span></div>';
+  }
+  var cell = function(rs, f){ var a = ewAgg(rs, f); return a.n ? '<td class="' + (a.roi >= 0 ? 'good' : 'bad') + '">' + sweetSign(a.roi, 0) + '%</td><td>' + sweetSign(a.exp, 0) + '%</td>' : '<td>—</td><td>—</td>'; };
+  var line = function(label, f){ return '<tr><td class="k">' + label + '</td>' + cell(test, f) + cell(before, f) + '</tr>'; };
+  h += '<div class="lm-card"><div class="lm-h">What the price does to it</div><div class="lm-s">Return for every £1 staked each way, and what the sums expected.</div>'
+    + '<div class="lm-tw"><table class="lm-tbl"><tr><th>If you got…</th><th>Test</th><th>exp.</th><th>Before</th><th>exp.</th></tr>'
+    + line('The usual bookmaker price', usual) + line('10% better', plus) + line('The "worth it at" price', need) + line('Betfair\'s price', bf) + '</table></div></div>';
+  var bands = [['5–7 runners', 5, 7], ['8', 8, 8], ['9–11', 9, 11], ['12 or more', 12, 99]];
+  h += '<div class="lm-card"><div class="lm-h">By number of runners</div><div class="lm-s">All races. Return at 10% better than the usual price.</div><div class="lm-tw"><table class="lm-tbl"><tr><th></th><th>Bets</th><th>Placed</th><th>Exp.</th><th>Return</th></tr>'
+    + bands.map(function(b) {
+        var r = all.filter(function(x){ return x.n >= b[1] && x.n <= b[2]; }), a = ewAgg(r, plus);
+        return '<tr><td class="k">' + b[0] + '</td><td>' + r.length + '</td><td class="v">' + (r.length ? frac(r, 'pl') + '%' : '—') + '</td><td>' + (r.length ? frac(r, 'P') + '%' : '—') + '</td>' + (r.length ? '<td class="' + (a.roi >= 0 ? 'good' : 'bad') + '">' + sweetSign(a.roi, 0) + '%</td>' : '<td>—</td>') + '</tr>';
+      }).join('') + '</table></div></div>';
+  if (all.length) {
+    h += '<div class="lm-card"><div class="lm-h">Latest</div><div class="lm-s">The price it was worth taking, and a bookmaker\'s usual one.</div>';
+    all.slice(-25).reverse().forEach(function(b) {
+      h += '<div class="lm-row"><div><div class="nm">' + esc(b.name) + '</div><div class="mt">' + esc(srchDate(b.date)) + ' · ' + esc(b.time) + ' ' + lateFlag(b.course) + esc(courseName(b.course)) + ' · ' + b.n + ' ran</div></div>'
+        + '<div class="pr">' + lateP(Math.ceil(b.x.from * 20) / 20) + '+<span class="muted">usual ~' + lateP(+b.x.book.toFixed(1)) + '</span><span>' + (b.won ? '<b style="color:var(--g)">✓ Won</b>' : b.pl ? '<b style="color:var(--gold)">Placed</b>' : '<span class="muted" style="display:inline">✗ Unplaced</span>') + '</span></div></div>';
+    });
+    h += '</div>';
+  }
+  h += '<div class="lm-foot">Standard place terms: 2 places at ¼ for 5–7 runners, 3 at ⅕ for 8 or more, 3 at ¼ in handicaps of 12–15.' + (D.left ? ' Left out: ' + D.left + ' in races with four places or an incomplete result.' : '') + '</div></div>';
+  el.innerHTML = h;
+}
+
+// ── Closing price ───────────────────────────────────────────────────────────
+// Is a rule finding value, or has it been lucky? Profit takes thousands of
+// bets to say; the closing price says it in hundreds. By the off the market
+// has the best estimate of each horse's chance there is, so a bet is worth
+// (price taken × chance at the closing price) − 1. If a rule finds horses that
+// are too big, that comes out above zero. Closing prices: Betfair SP from the
+// late-money recorder, or the last look before the off.
+function closeBets() {
+  var D = LATE.data, ix = {}, out = [];
+  if (!D) return out;
+  (D.races || []).forEach(function(R) {
+    if (!R || !R.r || R.ph !== 'done') return;
+    var act = R.r.filter(function(x){ return x.w !== -1; });
+    var c = act.map(function(x){ return +x.sp || 0; }), q = fiFairChances(c), bsp = !!q;
+    if (!q) { c = act.map(function(x){ return x.p ? +x.p[4] || 0 : 0; }); q = fiFairChances(c); }
+    if (!q) return;
+    var by = {}; act.forEach(function(x, i){ by[normHorse(x.h)] = { q: q[i], c: c[i] }; });
+    ix[R.d + '|' + R.t + '|' + courseKey(R.c)] = { by: by, bsp: bsp };
+  });
+  (loadedLog || []).forEach(function(e) {
+    var R = ix[(e.date || '') + '|' + (e.time || '') + '|' + courseKey(e.course)], A = e.actual || [];
+    if (!R || !A.length || (e.pm != null && e.pm < 1)) return;       // priced at or after the off: no test
+    (e.predictions || []).forEach(function(p, i) {
+      var k = p.odds > 1 ? R.by[normHorse(p.name)] : null;
+      if (!k) return;
+      var sw = i === 0 && fiSweetSpot(sweetRaceOf(e), p.odds), val = !!(e.valuePick && e.valuePick === p.name);
+      out.push({ o: +p.odds, q: k.q, c: k.c, won: A[0] === p.name, top: i === 0, sweet: sw, value: val, model: !!(e.modelPickName && e.modelPickName === p.name), pm: e.pm, d: e.date, bsp: R.bsp });
+    });
+  });
+  return out;
+}
+function closeAgg(rows) {
+  var n = rows.length, t = 0, ss = 0, short = 0, pnl = 0, o = 0;
+  rows.forEach(function(b){ t += b.o * b.q - 1; if (b.c < b.o * 0.99) short++; pnl += b.won ? b.o - 1 : -1; o += b.o; });
+  var m = n ? t / n : 0;
+  rows.forEach(function(b){ var x = b.o * b.q - 1 - m; ss += x * x; });
+  var se = n > 1 ? Math.sqrt(ss / (n - 1) / n) : 0;
+  return { n: n, e: 100 * m, lo: 100 * (m - 1.96 * se), hi: 100 * (m + 1.96 * se), short: n ? 100 * short / n : 0, roi: n ? 100 * pnl / n : 0, o: n ? o / n : 0 };
+}
+function renderCloseTab() {
+  var el = document.getElementById('tab-close');
+  if (!el) return;
+  if (LATE.err === 'notInstalled') { el.innerHTML = lateNotInstalled(); return; }
+  if (!LATE.data) {
+    el.innerHTML = '<div class="pad">' + (LATE.err ? '<div class="srch-note">⚠ ' + esc(LATE.err) + '</div><button class="lm-btn" onclick="lateRefresh()">↻ Refresh</button>'
+                                                    : '<div class="srch-hint">Loading the closing prices from the server…</div>') + '</div>';
+    if (!LATE.err) loadLate();
+    return;
+  }
+  var all = closeBets();
+  var h = '<div class="pad"><div class="wx-intro">Is a rule finding value, or has it been lucky? By the off the market has the best guess there is at each horse\'s chance, so compare it with the price the app logged. '
+    + '<b>Edge</b> is what a £1 bet was worth at the logged price going by the closing price. Above zero means the rule finds horses that are too big, and it settles in hundreds of bets where profit takes thousands.</div>';
+  if (!all.length) {
+    el.innerHTML = h + '<div class="sw-verdict">No logged race matches a recorded closing price yet. The recorder has run since 12 Nov, so check the log here goes past that date.</div></div>';
+    return;
+  }
+  var rules = [
+    ['💎 Value + Sweet Spot', function(b){ return b.sweet && b.value; }],
+    ['📈 Sweet Spot', function(b){ return b.sweet; }],
+    ['💰 Value pick', function(b){ return b.value; }],
+    ['🧠 Model\'s pick', function(b){ return b.model; }],
+    ['🏆 Top pick, every race', function(b){ return b.top; }],
+    ['Every runner up to 50', function(b){ return b.o <= 50; }]
+  ].map(function(r){ return { name: r[0], a: closeAgg(all.filter(r[1])) }; });
+  var days = {};
+  all.forEach(function(b){ days[b.d] = 1; });
+  var judge = function(r) {
+    var a = r.a, nm = '<b>' + r.name.replace(/^[^A-Za-z]+/, '') + '</b>';
+    if (a.n < 30) return nm + ': only ' + a.n + ' bet' + (a.n === 1 ? '' : 's') + ' matched so far.';
+    var rg = ' (likely range ' + sweetSign(a.lo) + '% to ' + sweetSign(a.hi) + '%)';
+    if (a.lo > 0) return '✅ ' + nm + ' is beating the closing price: worth ' + sweetSign(a.e) + '% a bet' + rg + '. That\'s what real value looks like.';
+    if (a.hi < 0) return '❌ ' + nm + ' isn\'t finding value: ' + sweetSign(a.e) + '% a bet' + rg + '. Any profit so far is luck.';
+    return nm + ': ' + sweetSign(a.e) + '% a bet' + rg + ', so it could go either way yet.';
+  };
+  h += '<div class="sw-verdict">' + judge(rules[0]) + '<br>' + judge(rules[1]) + '</div>';
+  h += '<div class="lm-card"><div class="lm-h">Each rule against the closing price</div><div class="lm-s">Shortened = went off at a smaller price than the one logged. Profit is what actually happened on the same bets.</div>'
+    + '<div class="lm-tw"><table class="lm-tbl"><tr><th></th><th>Bets</th><th>Shortened</th><th>Edge</th><th>Likely range</th><th>Profit</th></tr>'
+    + rules.map(function(r, i) {
+        var a = r.a; if (!a.n) return '<tr><td class="k">' + r.name + '</td><td>0</td><td>—</td><td>—</td><td>—</td><td>—</td></tr>';
+        var cls = a.lo > 0 ? 'good' : a.hi < 0 ? 'bad' : 'v';
+        return '<tr' + (i < 2 ? ' class="hi"' : '') + '><td class="k">' + r.name + '</td><td>' + a.n.toLocaleString('en-GB') + '</td><td>' + Math.round(a.short) + '%</td><td class="' + cls + '">' + sweetSign(a.e) + '%</td><td>' + sweetSign(a.lo) + ' to ' + sweetSign(a.hi) + '</td><td>' + sweetSign(a.roi, 0) + '%</td></tr>';
+      }).join('') + '</table></div></div>';
+  // by how long before the off the price was taken
+  var tb = [['Last look (1–7 min before)', function(b){ return b.pm != null && b.pm <= 7; }], ['8 min to 2 hours', function(b){ return b.pm > 7 && b.pm <= 120; }], ['Earlier', function(b){ return b.pm > 120; }]];
+  h += '<div class="lm-card"><div class="lm-h">By when the price was taken</div><div class="lm-s">Top picks only.</div><div class="lm-tw"><table class="lm-tbl"><tr><th></th><th>Bets</th><th>Shortened</th><th>Edge</th><th>Likely range</th></tr>'
+    + tb.map(function(t){ var a = closeAgg(all.filter(function(b){ return b.top && t[1](b); })); return '<tr><td class="k">' + t[0] + '</td><td>' + a.n + '</td>' + (a.n ? '<td>' + Math.round(a.short) + '%</td><td class="v">' + sweetSign(a.e) + '%</td><td>' + (a.n > 1 ? sweetSign(a.lo) + ' to ' + sweetSign(a.hi) : '—') + '</td>' : '<td>—</td><td>—</td><td>—</td>') + '</tr>'; }).join('') + '</table></div></div>';
+  var nb = all.filter(function(b){ return b.top; }), nBsp = nb.filter(function(b){ return b.bsp; }).length;
+  h += '<div class="lm-foot">' + nb.length.toLocaleString('en-GB') + ' races over ' + Object.keys(days).length + ' days matched. Closing price: ' + (nBsp === nb.length ? 'Betfair SP' : nBsp ? 'Betfair SP for ' + nBsp + ' races, otherwise the last price before the off' : 'the last price before the off')
+    + '. Edge is before commission. The logged price is what you could back at, usually a shade under the middle of the market, so doing nothing clever scores a little below zero: compare with "Every runner". '
+    + '<a href="#" onclick="lateRefresh();return false" style="color:var(--g)">Refresh</a></div></div>';
+  el.innerHTML = h;
+}
+
 // ── Value + Sweet Spot ──────────────────────────────────────────────────────
 // A Sweet Spot bet (Formintel's top pick at 2.0-3.99 in a British flat or
 // all-weather race) that the app also had as its value pick. It came top of
@@ -4098,7 +4196,7 @@ function renderConfTab() {
 
   var q = loadedLog.filter(function(e){
     var g = confGap(e);
-    return g !== null && g > CONF_GAP && (e.topPickOdds || 0) > 1;
+    return g !== null && g > confNeeds(e) && (e.topPickOdds || 0) > 1;
   }).sort(function(a,b){ return (a.date + a.time) < (b.date + b.time) ? 1 : -1; });
 
   if (!q.length) {
@@ -4151,7 +4249,7 @@ function renderConfTab() {
   h += '<tr style="color:var(--mt);text-align:right"><th style="text-align:left;padding:5px 4px;font-weight:400">Gap</th>'
      + '<th style="padding:5px 4px;font-weight:400">n</th><th style="padding:5px 4px;font-weight:400">Strike</th>'
      + '<th style="padding:5px 4px;font-weight:400">Avg odds</th><th style="padding:5px 4px;font-weight:400">ROI</th></tr>';
-  [[20,25,'20–25'],[25,30,'25–30'],[30,40,'30–40'],[40,999,'40+']].forEach(function(b){
+  [[20,30,'20–30 (before 5 Oct)'],[30,35,'30–35'],[35,40,'35–40'],[40,50,'40–50'],[50,999,'50+']].forEach(function(b){
     var rows = q.filter(function(e){ var g=confGap(e); return g>=b[0] && g<b[1]; });
     if (rows.length < 5) return;
     var a = agg(rows);

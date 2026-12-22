@@ -5,7 +5,7 @@
 <meta name="viewport" content="width=device-width, initial-scale=1.0">
 <title>Racing Model Trainer</title>
 <script src="https://cdnjs.cloudflare.com/ajax/libs/xlsx/0.18.5/xlsx.full.min.js"></script>
-<script src="courses.js?v=1.1"></script>
+<script src="courses.js?v=1.2"></script>
 <style>
 @import url('https://fonts.googleapis.com/css2?family=Bebas+Neue&family=IBM+Plex+Mono:wght@400;600&family=IBM+Plex+Sans:wght@300;400;600&display=swap');
 :root {
@@ -154,7 +154,7 @@ header .sub {
 
 <header>
   <h1>&#127943; Racing Trainer</h1>
-  <span class="sub">DESKTOP MODEL BUILDER · v3.6 · 31 Oct 2026 · trains v3.2 models</span>
+  <span class="sub">DESKTOP MODEL BUILDER · v3.7 · 22 Dec 2026 · trains v3.2 models</span>
 </header>
 
 <div class="container">
@@ -996,6 +996,48 @@ function loadFile(f) {
   }
 }
 
+// ── Days with no racing in the file ─────────────────────────────────────────
+// Britain and Ireland race every day but 23-25 December, so a day with no rows
+// was never scraped (or, now and then, everything was abandoned). Those races
+// are missing from the models and from every horse's form. Looks at the last 18
+// months of the whole file, before the surface filter.
+function missingRaceDays(runs) {
+  if (!runs.length) return { gaps: [], days: 0, last: '', behind: 0 };
+  var DAY = 86400000, seen = {}, first = runs[0].d, last = runs[runs.length - 1].d;
+  runs.forEach(function(r){ seen[r.d] = 1; });
+  var iso = function(t){ return new Date(t).toISOString().slice(0, 10); }, ms = function(d){ return Date.parse(d + 'T12:00:00Z'); };
+  var gaps = [], days = 0, cur = null;
+  for (var t = Math.max(ms(first), ms(last) - 548 * DAY); t <= ms(last); t += DAY) {
+    var d = iso(t), md = d.slice(5);
+    if (seen[d]) { cur = null; continue; }
+    if (md === '12-23' || md === '12-24' || md === '12-25') continue;
+    if (!cur) gaps.push(cur = { from: d, to: d, n: 0 });
+    cur.to = d; cur.n++; days++;
+  }
+  var yest = iso(Date.now() - DAY);
+  return { gaps: gaps, days: days, last: last, next: iso(ms(last) + DAY), yesterday: yest, behind: Math.max(0, Math.round((ms(yest) - ms(last)) / DAY)) };
+}
+function missingDaysHTML(runs) {
+  var G = missingRaceDays(runs), out = [], cmds = [];
+  var say = function(iso){ return new Date(iso + 'T12:00:00Z').toLocaleDateString('en-GB', { day: 'numeric', month: 'short', year: 'numeric', timeZone: 'UTC' }); };
+  var cmd = function(a, b){ return 'python "$HOME\\rpscrape\\weekly_update.py" --start ' + a.replace(/-/g, '/') + ' --end ' + b.replace(/-/g, '/') + ' --max-age-years 5'; };
+  // Lone days are often just abandoned meetings, so they're mentioned but
+  // only runs of two days or more, and recent ones, get a command
+  var recent = new Date(Date.now() - 60 * 86400000).toISOString().slice(0, 10);
+  var want = G.gaps.filter(function(g){ return g.n > 1 || g.from >= recent; }), lone = G.gaps.filter(function(g){ return want.indexOf(g) < 0; });
+  if (want.length) {
+    out.push('<strong>No races at all on ' + want.reduce(function(t, g){ return t + g.n; }, 0) + ' day(s):</strong> '
+      + want.map(function(g){ return g.from === g.to ? say(g.from) : say(g.from) + ' to ' + say(g.to); }).join(', ') + '. Those results would be missing from the models and form.json.');
+    want.forEach(function(g){ cmds.push(cmd(g.from, g.to)); });
+  }
+  if (G.behind > 1) { out.push('<strong>The file ends on ' + say(G.last) + '</strong>, ' + G.behind + ' days behind.'); cmds.push(cmd(G.next, G.yesterday)); }
+  if (!out.length) return '';
+  if (lone.length) out.push('Also blank, but probably just abandoned: ' + lone.map(function(g){ return say(g.from); }).join(', ') + '.');
+  return '<div class="alert alert-w" style="margin:10px 0;">&#9888; ' + out.join('<br>')
+    + '<div style="margin-top:8px">To fill in with rpscrape, run in PowerShell, then load the file again:</div>'
+    + '<pre style="margin:6px 0 0;padding:8px 10px;background:rgba(0,0,0,.25);border-radius:6px;white-space:pre-wrap;user-select:all;font-size:.72rem">' + cmds.join('\n') + '</pre></div>';
+}
+
 function showDataInfo(data, fname, totalRows) {
   if (!totalRows) totalRows = data.length;
   if (!data.length) { alert('No data found in file'); return; }
@@ -1050,6 +1092,7 @@ function showDataInfo(data, fname, totalRows) {
     + '</div>'
     + '<div style="font-size:.75rem;color:var(--mt);font-family:\'IBM Plex Mono\',monospace;margin-bottom:6px;">'
     + 'Date range: ' + dateMin + ' &rarr; ' + dateMax + '</div>'
+    + (function(){ try { return missingDaysHTML(ALL_RUNS); } catch (e) { console.warn('missing days', e); return ''; } })()
     + filterNote;
   document.getElementById('dataStats').style.display = 'block';
 
