@@ -398,7 +398,7 @@ input,textarea{font-family:var(--sans)}
 </svg></span>
     <div>
       <h1>Form<b>intel</b></h1>
-      <div class="ver">v14.0 · 22 Dec 2026</div>
+      <div class="ver">v14.1 · 25 Dec 2026</div>
     </div>
   </div>
   <div style="display:flex;align-items:center;gap:8px">
@@ -7968,7 +7968,7 @@ function regradeEntry(e, actual) {
     favWon: !!e.favName && e.favName === win, modelPickWon: !!e.modelPickName && e.modelPickName === win,
     napWon: !!e.napName && e.napName === win, valuePickWon: !!e.valuePick && e.valuePick === win, valuePickPlaced: placed(e.valuePick),
     bfHorses: (e.bfHorses || []).map(function(b){ return Object.assign({}, b, { won: b.name === win, placed: actual.slice(0, 3).indexOf(b.name) > -1 }); }) });
-  delete o.placesUnordered;
+  delete o.placesUnordered; delete o.frame;   // a corrected result: the old list of placed horses no longer holds
   if (e.dutch && (e.dutch.selections || []).length) {
     var d = e.dutch, inv = (d.odds || []).reduce(function(t, x){ return t + (x > 1 ? 1 / x : 0); }, 0), won = d.selections.indexOf(win) > -1;
     var ret = won && inv > 0 ? d.outlay / inv : 0;
@@ -9336,6 +9336,9 @@ function logResultHeadless(race, lock, resultObj) {
   // pm: minutes before the off that the judged prediction's prices were taken
   // (5 = the usual last look; hundreds = an early-morning price). ps: where
   // they came from — 'live' (this phone), 'snap' (the server's saved racecard).
+  // frame: every placed horse when Betfair paid more than three places (big
+  // handicaps pay four), as `actual` stops at three. For the Clerk tab.
+  if (placed.length > 2) entry.frame = [winner].concat(placed);
   if (lock.pxv) entry.pxv = 1;   // the predictions carry each runner's Plus items (px)
   var offMsL = raceOffMs(race), atL = lock.pricedAt || 0;
   if (atL && !isNaN(offMsL)) { entry.pm = Math.round((offMsL - atL) / 60000); entry.ps = lock.src || ''; }
