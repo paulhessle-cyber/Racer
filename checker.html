@@ -265,7 +265,7 @@
   <div style="min-width:0">
     <h1>Formintel <b>Results</b></h1>
     <div class="hdr-sub" id="subtitle">No data loaded</div>
-    <div style="font-family:var(--mono);font-size:.55rem;color:var(--mt);margin-top:2px">checker v14.0 · 25 Dec 2026</div>
+    <div style="font-family:var(--mono);font-size:.55rem;color:var(--mt);margin-top:2px">checker v15.0 · 25 Dec 2026</div>
   </div>
   <div style="display:flex;align-items:center;gap:6px;flex-shrink:0">
     <button id="sync-btn" class="hdr-btn" onclick="pushToServer(true)" title="Save to Server" style="display:none">⬆️ Sync</button>
@@ -3947,7 +3947,7 @@ function ewAgg(rows, price) {
 // still hold non-runners and reserves from before v14.0. models/form.json (every
 // recent horse's last three runs) gives the true field and the exact finishing
 // positions. Without it, a race needs all four placed horses in the log itself.
-var CLERK = { form: null, state: '', all: false };
+var CLERK = { form: null, state: '', all: false, hist: null, view: '' };
 var CLERK_MIN = 9, CLERK_MAX = 51;                    // 8/1 and 50/1 as decimals, both included
 function clerkLoad() {
   if (CLERK.state) return;
@@ -3962,6 +3962,7 @@ function clerkLoad() {
       });
     });
     CLERK.form = { at: at, to: F.dataTo || '' };
+    if (F.clerk && F.clerk.races && F.clerk.races.length) CLERK.hist = { races: F.clerk.races, left: F.clerk.left || 0, base: base, to: F.dataTo || '' };
     CLERK.state = 'ok';
   }).catch(function(err){ console.warn('Clerk: form.json', err.message); CLERK.state = 'failed'; })
     .then(function(){ if (currentTab === 'clerk') renderClerkTab(); });
@@ -4005,12 +4006,56 @@ function clerkAgg(rows) {
   rows.forEach(function(h){ if (h.pl) pl++; if (h.won) won++; if (h.x != null) { x += h.x; nx++; } });
   return { n: n, pl: pl, won: won, pct: n ? 100 * pl / n : 0, exp: nx ? 100 * x / nx : null };
 }
+// The history the trainer puts in form.json (buildClerk there explains a row).
+var CLERK_BAND_NAMES = ['8/1 to under 14/1', '14/1 to under 20/1', '20/1 to under 33/1', '33/1 to 50/1'];
+function clerkSum(rows, bands) {
+  var t = [0, 0, 0, 0, 0], v = 0;
+  rows.forEach(function(r) {
+    var n = 0, d = 0;
+    bands.forEach(function(b) {
+      for (var i = 0; i < 5; i++) t[i] += r[3 + b * 5 + i];
+      n += r[3 + b * 5]; d += r[7 + b * 5];
+    });
+    r._n = n; r._d = d / 100;
+  });
+  var n = t[0], roi = n ? t[4] / 100 / n - 1 : 0;
+  // range by race, not by horse: runners in one race aren't independent
+  rows.forEach(function(r){ var z = r._d - (1 + roi) * r._n; v += z * z; });
+  var se = n ? Math.sqrt(v) / n : 0;
+  return { races: rows.length, n: n, pl: t[1], won: t[2], pct: n ? 100 * t[1] / n : 0, exp: n ? t[3] / n : 0, roi: 100 * roi, lo: 100 * (roi - 1.96 * se), hi: 100 * (roi + 1.96 * se) };
+}
+function clerkView(v) { CLERK.view = v; renderClerkTab(); }
+function clerkSwitch(v) {
+  return '<div class="srch-chips" style="margin:0 0 10px">' + [['hist', 'All past results'], ['log', 'Races in your log']].map(function(x) {
+    return '<button class="srch-chip" aria-pressed="' + (x[0] === v) + '" onclick="clerkView(\'' + x[0] + '\')"' + (x[0] === v ? ' style="background:var(--g);color:var(--g-ink);border-color:var(--g)"' : '') + '>' + x[1] + '</button>'; }).join('') + '</div>';
+}
+function clerkHistHTML() {
+  var H = CLERK.hist, R = H.races, A = [0, 1, 2, 3], T = clerkSum(R, A), N = function(x){ return x.toLocaleString('en-GB'); };
+  var yr = function(r){ return new Date(H.base + r[0] * 86400000).getUTCFullYear(); }, y0 = yr(R[0]), y1 = yr(R[R.length - 1]);
+  var h = '<div class="pad">' + clerkSwitch('hist') + '<div class="wx-intro">Every UK and Irish handicap in your results file where <b>16 or more ran</b>, ' + y0 + ' to ' + esc(srchDate(H.to)) + ', and how the <b>8/1 to 50/1</b> shots did. Place means the first four, winner included.</div>';
+  h += '<div class="sw-cards"><div class="sw-card test"><div class="sw-k">8/1 to 50/1</div><div class="sw-big">' + T.pct.toFixed(1) + '% placed</div><div class="sw-sub">' + N(T.pl) + ' of ' + N(T.n) + ' horses<br>' + T.exp.toFixed(1) + '% expected from their prices</div></div>'
+    + '<div class="sw-card"><div class="sw-k">In a typical race</div><div class="sw-big">' + (T.pl / R.length).toFixed(1) + ' of the 4</div><div class="sw-sub">places go to these horses<br>' + N(R.length) + ' races, ' + Math.round(100 * T.won / R.length) + '% won by one</div></div></div>';
+  h += '<div class="sw-verdict">' + (T.lo > 0 ? '✅ Backing every one each way made money' : T.hi < 0 ? '❌ Backing every one each way lost money' : 'Backing every one each way came out about level') + ': ' + sweetSign(T.roi) + '% (likely range ' + sweetSign(T.lo) + '% to ' + sweetSign(T.hi) + '%) at starting price, four places at ¼ the odds.</div>';
+  var tbl = function(title, sub, groups) {
+    return '<div class="lm-card"><div class="lm-h">' + title + '</div><div class="lm-s">' + sub + '</div><div class="lm-tw"><table class="lm-tbl"><tr><th></th><th>Horses</th><th>Placed</th><th>Expected</th><th>Won</th><th>Each way</th></tr>'
+      + groups.map(function(g){ var a = g[1]; return !a.n ? '' : '<tr><td class="k">' + g[0] + '</td><td>' + N(a.n) + '</td><td class="v">' + a.pct.toFixed(1) + '%</td><td>' + a.exp.toFixed(1) + '%</td><td>' + (100 * a.won / a.n).toFixed(1) + '%</td><td class="' + (a.lo > 0 ? 'good' : a.hi < 0 ? 'bad' : '') + '">' + sweetSign(a.roi, 0) + '%</td></tr>'; }).join('') + '</table></div></div>';
+  };
+  var pick = function(f){ return clerkSum(R.filter(f), A); };
+  h += tbl('By price', 'Starting prices. Each way = profit or loss on level stakes; coloured only when it\'s more than luck is likely to explain.', CLERK_BAND_NAMES.map(function(n, i){ return [n, clerkSum(R, [i])]; }));
+  h += tbl('By type of race', '8/1 to 50/1 shots only.', [['Flat, turf', 0], ['All-weather', 1], ['Hurdles', 2], ['Chases', 3]].map(function(t){ return [t[0], pick(function(r){ return r[1] === t[1]; })]; }));
+  h += tbl('By number of runners', '8/1 to 50/1 shots only.', [['16–17', 16, 17], ['18–19', 18, 19], ['20–24', 20, 24], ['25 or more', 25, 99]].map(function(t){ return [t[0], pick(function(r){ return r[2] >= t[1] && r[2] <= t[2]; })]; }));
+  var years = [];
+  for (var y = y1; y >= y0; y--) (function(y){ years.push([String(y), pick(function(r){ return yr(r) === y; })]); })(y);
+  h += tbl('By year', 'A real pattern should show in most years, not one or two.', years);
+  return h + '<div class="lm-foot">Some bookmakers pay five or more places on these races, which would improve the returns.' + (H.left ? ' Left out: ' + N(H.left) + ' races with a runner, a price or the result missing.' : '') + ' New races are added each time you upload a new form.json.</div></div>';
+}
 function clerkMore() { CLERK.all = true; renderClerkTab(); }
 function renderClerkTab() {
   var el = document.getElementById('tab-clerk');
   if (!el) return;
   clerkLoad();
   if (CLERK.state === 'loading') { el.innerHTML = '<div class="pad"><div class="srch-hint">Loading finishing positions…</div></div>'; return; }
+  if (CLERK.hist && CLERK.view !== 'log') { el.innerHTML = clerkHistHTML(); return; }
   var races = [], small = 0, short = 0, gaps = 0, seen = {};
   (loadedLog || []).forEach(function(e) {
     var k = (e.date || '') + '|' + (e.time || '') + '|' + courseKey(e.course);
@@ -4021,7 +4066,7 @@ function renderClerkTab() {
     if (r.small) small++; else if (r.short) short++; else if (r.gaps) gaps++; else races.push(r);
   });
   races.sort(function(a, b){ return (b.e.date + b.e.time).localeCompare(a.e.date + a.e.time); });
-  var h = '<div class="pad"><div class="wx-intro">Handicaps where <b>16 or more ran</b>, and how many of the horses priced <b>8/1 to 50/1</b> placed. Place means the first four, winner included, which is what bookmakers normally pay on these races.</div>';
+  var h = '<div class="pad">' + (CLERK.hist ? clerkSwitch('log') : '') + '<div class="wx-intro">Handicaps where <b>16 or more ran</b>, and how many of the horses priced <b>8/1 to 50/1</b> placed. Place means the first four, winner included, which is what bookmakers normally pay on these races.</div>';
   var notes = (small ? ' Left out: ' + small + ' that dropped below 16 after non-runners.' : '')
     + (short ? ' ' + short + (short === 1 ? ' race is' : ' races are') + ' missing because not all four placed horses are known' + (CLERK.state === 'ok' ? '; uploading a newer form.json usually fills them in.' : '.') : '')
     + (gaps ? ' ' + gaps + ' left out because the logged prices or runners weren\'t complete.' : '')

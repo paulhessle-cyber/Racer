@@ -154,7 +154,7 @@ header .sub {
 
 <header>
   <h1>&#127943; Racing Trainer</h1>
-  <span class="sub">DESKTOP MODEL BUILDER · v3.7 · 22 Dec 2026 · trains v3.2 models</span>
+  <span class="sub">DESKTOP MODEL BUILDER · v4.0 · 25 Dec 2026 · trains v3.2 models</span>
 </header>
 
 <div class="container">
@@ -557,6 +557,42 @@ function buildRunIndexes(data) {
                 courses: courses, goings: goings, types: FORM_TYPES, horses: horses, count: nH };
 }
 
+// ── Big handicaps for the results app's Clerk tab ──────────────────────────
+// Every UK/IRE handicap in the file where 16 or more ran, and how its 8/1 to
+// 50/1 shots did at SP. It travels inside form.json, so there's no extra file.
+// One row a race: day, type, ran, then for each price band the horses, placed
+// (first four), won, expected places x100, and what £1 each way on every one
+// got back x100 (half the pound to win, half to place at a quarter the odds).
+var CLERK_BANDS = [[9, 15], [15, 21], [21, 34], [34, 51.001]];
+function buildClerk(data) {
+  var by = {}, rows = [], left = 0, named = false;
+  data.forEach(function(r) {
+    if (r.race_name) named = true;
+    if (!r.horse || !r.date || !(parseInt(r.ran, 10) >= 16) || !fiIsHandicap(r.race_name) || !isUkIre(r)) return;
+    var k = v3RaceKey(r), R = by[k] || (by[k] = {});
+    R[V3.horseKey(r.horse)] = r;                      // keyed by horse, so a doubled-up row counts once
+  });
+  Object.keys(by).forEach(function(k) {
+    var L = Object.keys(by[k]).map(function(h){ return by[k][h]; }), ran = parseInt(L[0].ran, 10);
+    var o = L.map(v3Odds), pos = L.map(function(r){ return posCode(r.pos); }), q = fiFairChances(o);
+    if (L.length !== ran || !q || pos.indexOf(1) < 0) { left++; return; }   // a runner, a price or the result is missing
+    var x = fiPlaceChances(q, 4), c = CLERK_BANDS.map(function(){ return [0, 0, 0, 0, 0]; });
+    L.forEach(function(r, i) {
+      var b = CLERK_BANDS.findIndex(function(B){ return o[i] >= B[0] && o[i] < B[1]; });
+      if (b < 0) return;
+      var a = c[b], won = pos[i] === 1, pl = pos[i] >= 1 && pos[i] <= 4;
+      a[0]++; if (pl) a[1]++; if (won) a[2]++;
+      a[3] += x[i];
+      a[4] += (won ? o[i] / 2 : 0) + (pl ? (1 + (o[i] - 1) / 4) / 2 : 0);
+    });
+    var row = [dayNum(L[0].date), formType(L[0], isAWRow(L[0])), ran];
+    c.forEach(function(a){ row.push(a[0], a[1], a[2], Math.round(a[3] * 100), Math.round(a[4] * 100)); });
+    rows.push(row);
+  });
+  rows.sort(function(a, b){ return a[0] - b[0]; });
+  return { v: 1, named: named, left: left, races: rows };
+}
+
 // ── History file for the odds proxy's search (one-off) ─────────────────────
 // The results checker's search reads the full results the droplet scrapes
 // each night, which only go back to early October 2026. This file gives it
@@ -610,6 +646,16 @@ async function dlHistory() {
   if (btn) { btn.disabled = false; btn.innerHTML = label; }
 }
 
+// Shown as soon as the file has loaded: form.json doesn't need any training.
+function clerkNoteHTML() {
+  if (!FORM_DATA) return '';
+  var C = FORM_DATA.clerk, n = C ? C.races.length : 0;
+  return '<div class="alert ' + (n ? 'alert-i' : 'alert-w') + '" style="margin-top:10px;">'
+    + (n ? 'Clerk tab history: <strong>' + n.toLocaleString() + '</strong> handicaps with 16 or more runners, from ' + new Date(Date.UTC(2015, 0, 1) + C.races[0][0] * 86400000).getUTCFullYear() + ' on'
+           + (C.left ? ' (' + C.left.toLocaleString() + ' left out: a runner, a price or the result is missing)' : '') + '. It goes inside form.json, which is ready now without training.'
+         : '&#9888; No handicaps with 16 or more runners found' + (C && !C.named ? ': this file has no race names' : '') + ', so the Clerk tab will have no history.')
+    + ' <button class="btn btn-o" onclick="dlForm()" style="padding:6px 12px;margin-left:6px">&#8659; Download form.json</button></div>';
+}
 function dlForm() {
   if (!FORM_DATA) { alert('Load the results file first.'); return; }
   var blob = new Blob([JSON.stringify(FORM_DATA)], { type: 'application/json' });
@@ -984,6 +1030,7 @@ function loadFile(f) {
         .sort(function(a, b){ return a.d < b.d ? -1 : a.d > b.d ? 1 : 0; });
       ALL_ROWS = data;
       try { buildRunIndexes(data); } catch (e) { ALL_RUNS = []; FORM_DATA = null; console.warn('recent-runs index failed', e); }
+      if (FORM_DATA) try { FORM_DATA.clerk = buildClerk(data); } catch (e) { console.warn('Clerk tab history failed', e); }
       var filtered = data.filter(isValidRow);
       rawData = filtered;
       showDataInfo(filtered, f.name, totalRows);
@@ -1093,6 +1140,7 @@ function showDataInfo(data, fname, totalRows) {
     + '<div style="font-size:.75rem;color:var(--mt);font-family:\'IBM Plex Mono\',monospace;margin-bottom:6px;">'
     + 'Date range: ' + dateMin + ' &rarr; ' + dateMax + '</div>'
     + (function(){ try { return missingDaysHTML(ALL_RUNS); } catch (e) { console.warn('missing days', e); return ''; } })()
+    + clerkNoteHTML()
     + filterNote;
   document.getElementById('dataStats').style.display = 'block';
 
