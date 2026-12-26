@@ -398,7 +398,7 @@ input,textarea{font-family:var(--sans)}
 </svg></span>
     <div>
       <h1>Form<b>intel</b></h1>
-      <div class="ver">v14.1 · 25 Dec 2026</div>
+      <div class="ver">v15.0 · 26 Dec 2026</div>
     </div>
   </div>
   <div style="display:flex;align-items:center;gap:8px">
@@ -412,6 +412,7 @@ input,textarea{font-family:var(--sans)}
   <div class="tab" id="t-setup" onclick="go('setup')">Setup</div>
   <div class="tab" id="t-placepot" onclick="go('placepot')">Placepot</div>
   <div class="tab" id="t-l15" onclick="go('l15')">Lucky 15</div>
+  <div class="tab" id="t-itv7" onclick="go('itv7')">ITV7</div>
   <div class="tab" id="t-help" onclick="go('help')">Help</div>
 </div>
 
@@ -804,6 +805,9 @@ input,textarea{font-family:var(--sans)}
 
 
 <!-- HELP -->
+<!-- ITV7 -->
+<div class="scr" id="s-itv7"><div id="itv7-body"></div></div>
+
 <div class="scr" id="s-help" style="padding-top:14px;">
   <div style="padding-bottom:4px">
 
@@ -916,6 +920,12 @@ input,textarea{font-family:var(--sans)}
       </ol>
     </div>
 
+    <!-- ITV7 -->
+    <div class="h-sec">
+      <div class="h-sec-hdr"><div class="h-sec-num">★</div><div class="h-sec-ttl">ITV7</div></div>
+      <p class="h-p">ITV's free pick-seven game isn't on every day. In the ITV7 tab, tap <strong>Open ITV7</strong> to see if there's one, tap its races, then <strong>Pick my horses</strong>. It takes the likeliest winner in each race, but swaps up to three favourites for another short-priced horse with a good record on the ground. You can change any pick.</p>
+    </div>
+
     <!-- Going -->
     <div class="h-sec">
       <div class="h-sec-hdr"><div class="h-sec-num">9</div><div class="h-sec-ttl">Setting the going</div></div>
@@ -1025,6 +1035,7 @@ function go(n) {
   document.getElementById('t-' + n).classList.add('on');
   if (n === 'placepot') showPlacepotTab();
   if (n === 'l15')      showL15Tab();
+  if (n === 'itv7')     showItv7Tab();
   if (n === 'setup')    initCalibCount();
   if (n === 'races') {
     sweetSoon();
@@ -6319,6 +6330,142 @@ function renderPlacepotLines(legs, nRaces) {
   }
   document.getElementById('pp-cost').textContent = 'Cost = number of lines × your stake per line: 4 lines at £1 is £4. The chance assumes the picks as they stand now, so check again before the first race.';
   sumEl.style.display = 'block';
+}
+
+// ── ITV7 ─────────────────────────────────────────────────────────────────
+// ITV's free pick-seven game. Which races are in it isn't available to the app
+// (their site can't be read from a phone's browser), so you tap them in. It
+// then picks one horse a race: the likeliest winner, except that up to three
+// favourites give way to another short-priced horse with a good record on
+// today's ground. That's a preference, not a proven edge, so what it costs in
+// the chance of getting all seven is shown.
+var ITV7 = { meetings: null, legs: null, busy: false, msg: '' };
+var ITV7_MAX_ODDS = 6, ITV7_SWAPS = 3;                 // 5/1 at the longest; at most three swaps
+function itv7Load() {
+  var d = null;
+  try { d = JSON.parse(localStorage.getItem('fi_itv7') || 'null'); } catch(e) {}
+  return d && d.date === ukTodayISO() && Array.isArray(d.races) ? d : { date: ukTodayISO(), races: [], own: {} };
+}
+function itv7Save(d) { try { localStorage.setItem('fi_itv7', JSON.stringify(d)); } catch(e) {} }
+function itv7Key(x) { return x.t + '|' + x.c; }
+function itv7Toggle(c, t) {
+  var d = itv7Load(), k = t + '|' + c, had = d.races.some(function(x){ return itv7Key(x) === k; });
+  if (had) d.races = d.races.filter(function(x){ return itv7Key(x) !== k; });
+  else if (d.races.length >= 7) { ITV7.msg = 'That\'s seven already. Tap one to take it out first.'; renderItv7(); return; }
+  else d.races.push({ c: c, t: t });
+  d.races.sort(function(a, b){ return itv7Key(a) < itv7Key(b) ? -1 : 1; });
+  delete d.own[k];
+  itv7Save(d); ITV7.legs = null; ITV7.msg = '';
+  renderItv7();
+}
+function itv7Clear() { itv7Save({ date: ukTodayISO(), races: [], own: {} }); ITV7.legs = null; ITV7.msg = ''; renderItv7(); }
+function showItv7Tab() {
+  if (ITV7.day !== ukTodayISO()) { ITV7.day = ukTodayISO(); ITV7.meetings = null; ITV7.legs = null; }
+  renderItv7();
+  if (ITV7.meetings || !getProxyUrl()) return;
+  fetch(getProxyUrl() + '/meetings').then(function(r){ return r.json(); })
+    .then(function(d){ ITV7.meetings = (d && d.meetings) || []; })
+    .catch(function(){ ITV7.meetings = null; ITV7.msg = 'Couldn\'t load today\'s meetings. Leave this tab and come back to try again.'; })
+    .then(renderItv7);
+}
+// How a horse has gone on this kind of ground, with a few average runs mixed
+// in so that one run doesn't count as a perfect record.
+function itv7Ground(g) { return ((g ? g[2] : 0) + 4 * 0.4) / ((g ? g[0] : 0) + 4); }
+function itv7Good(x) { return !!x.g && x.g[0] >= 2 && x.g[1] >= 1 && x.g[2] / x.g[0] >= 0.5; }
+function itv7Leg(race, c, t) {
+  var going = getGoingForRace(race, '') || defaultGoingFor(race), scored = raceChances(race, going);
+  if (!scored) return { c: c, t: t, err: 'No runners or prices for this race yet.' };
+  var band = goingBandOf(going, race.surface === 'aw');
+  var rows = scored.map(function(r) {
+    var fr = formRecord(r.name), g = fr && fr.going ? fr.going[band] : null;
+    return { name: r.name, odds: r.odds || 0, p: r.score, g: g || null };
+  });
+  var leg = { c: c, t: t, title: race.title || '', going: going, band: band, rows: rows, priced: everyPriced(scored), pick: 0, alt: -1, rate: 0 };
+  rows.forEach(function(x, i) {
+    if (!i || !(x.odds > 1 && x.odds <= ITV7_MAX_ODDS) || !itv7Good(x) || x.p < 0.5 * rows[0].p) return;
+    var rate = x.p / rows[0].p * itv7Ground(x.g) / itv7Ground(rows[0].g);
+    if (rate > leg.rate) { leg.rate = rate; leg.alt = i; }
+  });
+  return leg;
+}
+// The favourites to give up: the races where another horse comes closest
+function itv7Choose(legs) {
+  legs.forEach(function(l){ l.pick = 0; });
+  legs.filter(function(l){ return !l.err && l.alt > 0; }).sort(function(a, b){ return b.rate - a.rate; })
+    .slice(0, ITV7_SWAPS).forEach(function(l){ l.pick = l.alt; });
+  return legs;
+}
+function itv7Pick() {
+  var d = itv7Load();
+  if (ITV7.busy || !d.races.length) return;
+  ITV7.busy = true; ITV7.msg = ''; renderItv7();
+  var courses = d.races.map(function(x){ return x.c; }).filter(function(c, i, a){ return a.indexOf(c) === i; });
+  Promise.all(courses.map(function(c){ return refreshCourseGoing(c); })).catch(function(){}).then(function() {
+    return Promise.all(d.races.map(function(x) {
+      var m = (S.meetings || []).filter(function(y){ return y.course === x.c; })[0];
+      var have = m ? (m.races || []).filter(function(r){ return r.time === x.t; })[0] : null;
+      return fetchOddsRaw(x.c, x.t).then(function(dj) {
+        // not added to the Races tab: only the card for this list
+        var race = dj && dj.runners && dj.runners.length >= 2 ? raceFromOdds(x.c, x.t, dj, have) : have;
+        if (!race) return { c: x.c, t: x.t, err: 'Couldn\'t load this race. It may have been run.' };
+        return itv7Leg(race, x.c, x.t);
+      }).catch(function(e){ console.warn('ITV7', x.c, x.t, e); return { c: x.c, t: x.t, err: 'Couldn\'t load this race.' }; });
+    }));
+  }).then(function(legs){ ITV7.legs = itv7Choose(legs); ITV7.at = Date.now(); })
+    .catch(function(e){ ITV7.msg = 'Couldn\'t work out the picks: ' + (e && e.message || 'error'); })
+    .then(function(){ ITV7.busy = false; renderItv7(); });
+}
+function itv7Own(k, name) {
+  var d = itv7Load();
+  if (name) d.own[k] = name; else delete d.own[k];
+  itv7Save(d); renderItv7();
+}
+function itv7PicksHTML(d) {
+  var L = ITV7.legs, all = 1, fav = 1, ok = 0, swaps = 0, h = '';
+  L.forEach(function(l) {
+    var k = itv7Key(l), head = '<div class="pl-meta">' + esc(l.t) + ' ' + esc(l.c) + (l.going ? ' · ' + esc(l.going) : '') + '</div>';
+    if (l.err) { h += '<div class="pl-row" style="cursor:default"><div>' + head + '<div class="pl-nm">' + esc(l.err) + '</div></div></div>'; return; }
+    var own = d.own[k] ? l.rows.findIndex(function(x){ return x.name === d.own[k]; }) : -1, i = own >= 0 ? own : l.pick, x = l.rows[i], top = l.rows[0];
+    ok++; all *= x.p; fav *= top.p; if (i) swaps++;
+    var g = function(y){ return y.g ? y.g[1] + ' win' + (y.g[1] === 1 ? '' : 's') + ', ' + (y.g[2] - y.g[1]) + ' other place' + (y.g[2] - y.g[1] === 1 ? '' : 's') + ' from ' + y.g[0] : 'no runs'; };
+    var ground = l.band === 'A' ? 'the all-weather' : GOING_BAND_LABEL[l.band] || 'this ground';
+    h += '<div class="pl-row" style="cursor:default"><div style="min-width:0">' + head
+      + '<div class="pl-nm">' + esc(x.name) + (x.odds > 1 ? ' <span style="color:var(--gold);font-family:var(--mono);font-size:.74rem">' + fmtOdds(x.odds) + '</span>' : '') + '</div>'
+      + '<div class="pl-meta">' + (own >= 0 ? 'Your choice. ' : i ? 'Chosen for the ground over ' + esc(top.name) + ' (' + Math.round(top.p * 100) + '%). ' : 'Most likely winner. ')
+      + 'On ' + ground + ': ' + g(x) + '.' + (l.priced ? '' : ' Not every runner has a price yet.') + '</div>'
+      + '<select aria-label="Change the ' + esc(l.t) + ' pick" onchange="itv7Own(this.getAttribute(\'data-k\'),this.value)" data-k="' + esc(k) + '" style="margin-top:7px;margin-bottom:0;width:100%">'
+      + '<option value="">' + (own >= 0 ? 'Back to Formintel\'s pick' : 'Change this pick…') + '</option>' + l.rows.map(function(y, n){ return '<option value="' + esc(y.name) + '"' + (n === own ? ' selected' : '') + '>' + esc(y.name) + (y.odds > 1 ? ' ' + fmtOdds(y.odds) : '') + ' · ' + Math.round(y.p * 100) + '%' + (itv7Good(y) ? ' · good on ground' : '') + '</option>'; }).join('')
+      + '</select></div><div style="text-align:right;font-family:var(--mono);color:var(--g);font-size:.9rem;font-weight:700">' + Math.round(x.p * 100) + '%</div></div>';
+  });
+  if (!ok) return h;
+  var one = function(p){ var n = 1 / p; return '1 in ' + (n < 10 ? n.toFixed(1) : (n < 100 ? Math.round(n) : +n.toPrecision(2)).toLocaleString('en-GB')); };
+  var sum = '<div class="pl-sum">' + (ok === L.length ? 'All ' + ok : 'The ' + ok + ' races loaded') + ' winning: about <b style="color:var(--tx)">' + one(all) + '</b>'
+    + (swaps ? '. With every favourite it would be about ' + one(fav) + '.' : ', and these are all favourites' + (L.some(function(l){ return l.alt > 0; }) ? '.' : ': no other short-priced horse has a good enough record on the ground.')) + '</div>';
+  return sum + h + '<div class="pl-sum">Prices and non-runners as at ' + new Date(ITV7.at).toLocaleTimeString('en-GB', { hour: '2-digit', minute: '2-digit', timeZone: 'Europe/London' }) + '. A horse that doesn\'t run is replaced by the starting-price favourite, so check again before you enter.</div>';
+}
+function renderItv7() {
+  var el = document.getElementById('itv7-body');
+  if (!el) return;
+  var d = itv7Load(), n = d.races.length, now = Date.now(), M = ITV7.meetings, h = '';
+  var first = d.races[0], gone = first && raceOffMs({ course: first.c, time: first.t }) <= now;
+  h += '<div class="card"><div class="ct">Which races are in it?</div>'
+    + '<p class="mu" style="margin-bottom:10px">Open ITV7 to see if there\'s a game today, then tap its races here. They\'re remembered until midnight.</p>'
+    + '<a class="btn bo" href="https://itv7.itv.com/home" target="_blank" rel="noopener" style="display:block;text-align:center;text-decoration:none">Open ITV7 ↗</a>';
+  if (!getProxyUrl()) h += '<div class="al alw">Set your odds proxy URL in Setup first.</div>';
+  else if (!M) h += ITV7.msg ? '' : '<div class="pl-sum">Loading today\'s meetings…</div>';
+  else if (!M.length) h += '<div class="pl-sum">No meetings today.</div>';
+  else M.forEach(function(m) {
+    h += '<div class="pl-grp">' + esc(m.course) + '</div><div class="pl-chips">' + (m.times || []).map(function(t) {
+      var on = d.races.some(function(x){ return x.c === m.course && x.t === t; });
+      return '<button class="pl-chip' + (on ? ' on' : '') + '" aria-pressed="' + on + '" data-c="' + esc(m.course) + '" data-t="' + esc(t) + '" onclick="itv7Toggle(this.getAttribute(\'data-c\'),this.getAttribute(\'data-t\'))">' + esc(t) + '</button>';
+    }).join('') + '</div>';
+  });
+  if (ITV7.msg) h += '<div class="al alw" style="margin-top:12px">' + esc(ITV7.msg) + '</div>';
+  h += '<div class="pl-sum">' + n + ' of 7 chosen' + (n ? ' · <a href="#" onclick="itv7Clear();return false" style="color:var(--g)">Clear</a>' : '') + '</div>'
+    + '<button class="btn bg" style="margin-top:8px;margin-bottom:0" onclick="itv7Pick()"' + (!n || ITV7.busy ? ' disabled' : '') + '>' + (ITV7.busy ? '⏳ Loading prices…' : ITV7.legs ? '🔄 Refresh the picks' : 'Pick my horses') + '</button></div>';
+  if (ITV7.legs) h += '<div class="card"><div class="ct">Your ITV7 picks</div>' + (gone ? '<div class="al alw">The first race has gone, so entries should be closed.</div>' : '')
+    + '<p class="mu">The likeliest winner in each race, except up to three where another horse at 5/1 or shorter has a good record on today\'s ground: at least 2 runs and a win on it, and placed in half or more.</p>' + itv7PicksHTML(d) + '</div>';
+  el.innerHTML = h;
 }
 
 // ── Second opinion: form only ────────────────────────────────────────────
