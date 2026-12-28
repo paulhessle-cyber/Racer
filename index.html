@@ -168,6 +168,16 @@ input,textarea{font-family:var(--sans)}
 
 /* ── Lucky 15 ───────────────────────────────────────────── */
 .l15-meeting{background:var(--sf2);border:1px solid var(--bd);border-radius:8px;padding:10px 14px;margin-bottom:6px;display:flex;align-items:center;justify-content:space-between}
+/* Plus List: one race (above Full Predicted Order) */
+#plusRaceSlot{margin:0 0 12px}
+.pr-btn{width:100%;padding:11px;border-radius:12px;border:1px solid rgba(var(--g-rgb),.35);background:rgba(var(--g-rgb),.1);color:var(--g);font:700 .78rem var(--sans);cursor:pointer;-webkit-tap-highlight-color:transparent}
+.pr-btn.on{background:var(--sf2);border-color:var(--bd);color:var(--mt)}
+.pr-card{margin-bottom:0}
+.pl-chips.pr-chips{flex-wrap:nowrap;overflow-x:auto;margin:10px -14px 0;padding:0 14px 2px;scrollbar-width:none;-webkit-overflow-scrolling:touch}
+.pr-chips::-webkit-scrollbar{display:none}
+.pr-chips .pl-chip{flex:0 0 auto}
+.pr-all .pl-tag{color:var(--tx)}
+.pr-list{margin-top:12px}
 /* Today's Plus List (Lucky 15 tab) */
 .pl-card{background:var(--sf);border:1px solid var(--bd);border-radius:var(--radius);padding:14px;margin:8px 0 12px;box-shadow:var(--shadow)}
 .pl-intro{font-size:.72rem;color:var(--mt);line-height:1.5;margin-bottom:4px}
@@ -398,7 +408,7 @@ input,textarea{font-family:var(--sans)}
 </svg></span>
     <div>
       <h1>Form<b>intel</b></h1>
-      <div class="ver">v15.0 · 26 Dec 2026</div>
+      <div class="ver">v16.0 · 28 Dec 2026</div>
     </div>
   </div>
   <div style="display:flex;align-items:center;gap:8px">
@@ -873,6 +883,7 @@ input,textarea{font-family:var(--sans)}
         <div class="h-card"><div class="h-card-ttl">🏆 Predicted Winner</div><p>Top-scoring horse with confidence % relative to the field.</p></div>
         <div class="h-card"><div class="h-card-ttl">⚖️ Each-way value</div><p>A horse whose place chance makes an each-way bet worth more than it costs, usually because one or two rivals dominate the race. It shows the lowest price to take: below that it isn't worth it.</p></div>
         <div class="h-card"><div class="h-card-ttl">📊 Model vs Market</div><p>Bar chart showing your model % vs market implied % for each horse. ▲ VALUE = the price is at least 5% better than the chance.</p></div>
+        <div class="h-card"><div class="h-card-ttl">➕ Plus List</div><p>The extras each horse has: score boosts such as Jockey +, its record, and today's signs. The button above the predicted order shows them for that race; Today's Plus List on the Lucky 15 tab covers every race.</p></div>
         <div class="h-card"><div class="h-card-ttl">💡 Score breakdown</div><p>Under each horse in the order: "Market 18% · Jockey +9% · Combo +7%" shows what drove the score.</p></div>
       </div>
       <div class="h-callout h-gold"><span class="ci">🎯</span><div>💰 VALUE needs a horse's chance × its price to come to 1.05 or more, with every runner priced. It is a prompt to look closer, not an instruction to back it.</div></div>
@@ -4057,6 +4068,9 @@ function showResults(scored, race, paceInfo) {
     + '<div id="aiBriefBox" style="display:none;margin-top:8px"></div>'
     + '</div>';
 
+  // Plus List for this race
+  try { h += '<div id="plusRaceSlot">' + plusRaceHTML(scored, race) + '</div>'; } catch(e) { console.warn('Plus List for this race', e); }
+
   h += '<div class="arc"><div class="art">Full Predicted Order</div>';
   // Value pick: a top-3 runner whose chance × price shows a 5%+ edge
   var _vp = valuePickOf(scored);
@@ -6910,7 +6924,9 @@ function plusOpts() {
   return { on: on, mode: o.mode === 'any' ? 'any' : 'all', sort: o.sort === 'time' || o.sort === 'boost' ? o.sort : 'rated', past: !!o.past,
            // Best combinations: rank by win % or profit, how many items, fewest runners
            bsort: o.bsort === 'profit' ? 'profit' : 'win', bsize: [1, 2, 3].indexOf(o.bsize) > -1 ? o.bsize : 0,
-           bmin: PLUS_BEST_MIN.indexOf(o.bmin) > -1 ? o.bmin : PLUS_BEST_MIN[0] };
+           bmin: PLUS_BEST_MIN.indexOf(o.bmin) > -1 ? o.bmin : PLUS_BEST_MIN[0],
+           // the list for one race: left open, and its order
+           ropen: o.ropen === true, rsort: o.rsort === 'most' ? 'most' : 'rated' };
 }
 function plusSave(o) { try { localStorage.setItem(PLUS_KEY, JSON.stringify(o)); } catch(e) {} }
 function plusToggle(id) {
@@ -6980,6 +6996,18 @@ function plusHas(r, race, sc, P, has, info) {
   if (r._mv === 'steam') { has.steam = true; info.steam = r._openingOdds || 0; }
   if (r._pace === 'front') has.front = true;
 }
+// The rest: the items that come from the race's prediction. x = the runner's
+// entry on a list, with its rank and price; ews = the race's each-way picks.
+function plusFromPred(x, valueName, modelName, ews) {
+  var n = x.r.name;
+  if (x.rank === 1) {
+    x.has.top = true;
+    try { if (isSweetSpot(x.race, { odds: x.odds })) x.has.sweet = true; } catch(e) {}
+  }
+  if (valueName && valueName === n) x.has.value = true;
+  if (modelName && modelName === n) x.has.mpick = true;
+  if (ews[n]) { x.has.ew = true; x.info.ew = ews[n]; }
+}
 // { horse name: 'jCL' } — each scored runner's Plus items as PLUS_CODE
 // letters, for the race's saved prediction. scored = the prediction's runners
 // (they carry their score components).
@@ -7034,14 +7062,7 @@ function plusRunners() {
               odds: r.odds > 1 ? r.odds : (p && p.odds > 1 ? p.odds : 0),
               res: winner ? (winner === r.name ? 'won' : 'lost') : '' };
         plusHas(r, race, sc, P, has, x.info);
-        // today, from the race's saved prediction
-        if (p && p.rank === 1) {
-          has.top = true;
-          try { if (isSweetSpot(race, { odds: x.odds })) has.sweet = true; } catch(e) {}
-        }
-        if (vName && vName === r.name) has.value = true;
-        if (mName && mName === r.name) has.mpick = true;
-        if (ews[r.name]) { has.ew = true; x.info.ew = ews[r.name]; }
+        plusFromPred(x, vName, mName, ews);           // from the race's saved prediction
         out.push(x);
       });
     });
@@ -7076,6 +7097,27 @@ function plusTagText(id, x) {
     case 'ew': return 'E/W at ' + oddsFrom(i.ew.from) + '+ · ' + Math.round(i.ew.P * 100) + '% to place';
   }
   return id;
+}
+
+function plusLabel(id) { return PLUS_ITEMS.filter(function(it){ return it.id === id; })[0].label; }
+function plusOrd(x) { return x.rank ? x.rank + (x.rank === 1 ? 'st' : x.rank === 2 ? 'nd' : x.rank === 3 ? 'rd' : 'th') + ' of ' + x.field : ''; }
+// One horse's row on a Plus List: the extras picked first, in green, then its
+// others (up to max of them). meta = the line under its name, attrs = what
+// tapping the row does, mark = anything to go before the name.
+function plusRowHTML(x, sel, meta, attrs, mark, max) {
+  var r = x.r, tags = [];
+  var tag = function(id, hit) { tags.push('<span class="pl-tag' + (hit ? ' hit' : '') + '">' + esc(x.plain && PLUS_CODE[id] ? plusLabel(id) : plusTagText(id, x)) + '</span>'); };
+  sel.forEach(function(id){ if (x.has[id] !== undefined) tag(id, true); });
+  PLUS_ITEMS.forEach(function(it){ if (sel.indexOf(it.id) === -1 && x.has[it.id] !== undefined) tag(it.id, false); });
+  var jt = [String(r.jockey || '').replace(/\s*\(\d+\)/, ''), r.trainer || ''].filter(Boolean).map(esc).join(' · ');
+  var res = x.res === 'won' ? '<div class="pl-res" style="color:var(--g)">✓ Won</div>' : x.res === 'lost' ? '<div class="pl-res" style="color:var(--mt)">✗ Lost</div>' : (x.done ? '<div class="pl-res" style="color:var(--mt)">Run</div>' : '');
+  return '<div class="pl-row' + (x.done ? ' done' : '') + '" ' + attrs + '>'
+    + '<div><div class="pl-nm">' + mark + esc(r.name) + '</div>'
+    + '<div class="pl-meta">' + meta + '</div>'
+    + (jt ? '<div class="pl-meta">' + jt + '</div>' : '')
+    + '<div class="pl-tags">' + (max ? tags.slice(0, max) : tags).join('') + '</div></div>'
+    + '<div class="pl-r"><div class="pl-odds">' + (x.odds > 1 ? esc(fmtOdds(x.odds) || String(x.odds)) : '—') + '</div>'
+    + (x.score != null ? '<div class="pl-sc">' + x.score + '%</div>' : '') + res + '</div></div>';
 }
 
 // Fill in races that so far have only names and prices, then redraw.
@@ -7443,24 +7485,108 @@ function renderPlusList() {
 
   var shown = _plusShowAll ? hits : hits.slice(0, 40);
   shown.forEach(function(x) {
-    var r = x.r, race = x.race;
-    var tags = sel.filter(function(id){ return x.has[id] !== undefined; }).map(function(id){ return '<span class="pl-tag hit">' + esc(plusTagText(id, x)) + '</span>'; });
-    PLUS_ITEMS.forEach(function(it){ if (sel.indexOf(it.id) === -1 && x.has[it.id] !== undefined) tags.push('<span class="pl-tag">' + esc(plusTagText(it.id, x)) + '</span>'); });
-    var ord = x.rank ? x.rank + (x.rank === 1 ? 'st' : x.rank === 2 ? 'nd' : x.rank === 3 ? 'rd' : 'th') + ' of ' + x.field : '';
-    var jt = [String(r.jockey || '').replace(/\s*\(\d+\)/, ''), r.trainer || ''].filter(Boolean).map(esc).join(' · ');
-    var res = x.res === 'won' ? '<div class="pl-res" style="color:var(--g)">✓ Won</div>' : x.res === 'lost' ? '<div class="pl-res" style="color:var(--mt)">✗ Lost</div>' : (x.done ? '<div class="pl-res" style="color:var(--mt)">Run</div>' : '');
-    h += '<div class="pl-row' + (x.done ? ' done' : '') + '" data-c="' + esc(race.course) + '" data-t="' + esc(race.time) + '" onclick="plusOpenRace(this.dataset.c, this.dataset.t, this)">'
-       + '<div><div class="pl-nm">' + esc(r.name) + '</div>'
-       + '<div class="pl-meta">' + esc(race.time) + ' ' + courseFlagHTML(race.course) + esc(race.course) + (ord ? ' · ' + ord : '') + '</div>'
-       + (jt ? '<div class="pl-meta">' + jt + '</div>' : '')
-       + '<div class="pl-tags">' + tags.slice(0, 9).join('') + '</div></div>'
-       + '<div class="pl-r"><div class="pl-odds">' + (x.odds > 1 ? esc(fmtOdds(x.odds) || String(x.odds)) : '—') + '</div>'
-       + (x.score != null ? '<div class="pl-sc">' + x.score + '%</div>' : '') + res + '</div></div>';
+    var race = x.race, ord = plusOrd(x);
+    h += plusRowHTML(x, sel, esc(race.time) + ' ' + courseFlagHTML(race.course) + esc(race.course) + (ord ? ' · ' + ord : ''),
+      'data-c="' + esc(race.course) + '" data-t="' + esc(race.time) + '" onclick="plusOpenRace(this.dataset.c, this.dataset.t, this)"', '', 9);
   });
   if (!_plusShowAll && hits.length > shown.length) h += '<button type="button" class="pl-more" onclick="_plusShowAll=true;renderPlusList()">Show all ' + hits.length + '</button>';
   h += '<div class="pl-sum">Price now; the % is Formintel\'s rating from the race\'s latest prediction. Combo + is a jockey–trainer pairing the score gives a bonus to.</div>';
   h += '</div>';
   el.innerHTML = h;
+}
+
+// ── Plus List for one race ─────────────────────────────────────────────────
+// The button above Full Predicted Order. Every horse in the race on screen
+// with all of its extras: worked out from the prediction being shown, so they
+// match the badges and the "Jockey +9%" lines under each horse below it.
+// It stays open from race to race until it's closed; the extras picked to
+// narrow it down are for that race only.
+var _prOpen = false, _prSort = 'rated', _prOn = [], _prKey = '';
+try { _prOpen = plusOpts().ropen; _prSort = plusOpts().rsort; } catch(e) {}
+function plusRaceSave() { var o = plusOpts(); o.ropen = _prOpen; o.rsort = _prSort; plusSave(o); }
+function togglePlusRace() { _prOpen = !_prOpen; _prOn = []; plusRaceSave(); renderPlusRace(); }
+function plusRaceSort(v) { _prSort = v; plusRaceSave(); renderPlusRace(); }
+function plusRacePick(id) {
+  var i = _prOn.indexOf(id);
+  if (i > -1) _prOn.splice(i, 1); else _prOn.push(id);
+  renderPlusRace();
+}
+function renderPlusRace() {
+  var el = document.getElementById('plusRaceSlot');
+  if (!el || !S._lastScored || !S._lastRace) return;
+  var ch = el.querySelector('.pr-chips'), left = ch ? ch.scrollLeft : 0;
+  el.innerHTML = plusRaceHTML(S._lastScored, S._lastRace);
+  ch = el.querySelector('.pr-chips');
+  if (ch) ch.scrollLeft = left;                        // the extras scroll sideways: stay where they were
+}
+// Tap a horse: open its write-up in the Full Predicted Order
+function plusRaceGo(name) {
+  var i = (S._lastScored || []).findIndex(function(r){ return r.name === name; }), n = document.getElementById('hnote_' + i);
+  if (!n) return;
+  n.style.display = 'block';
+  try { (n.previousElementSibling || n).scrollIntoView({ behavior: 'smooth', block: 'center' }); } catch(e) {}
+}
+function plusRaceRunners(scored, race) {
+  var act = (scored || []).filter(function(r){ return r && !r._nr && r.name; });
+  var rk = raceKeyFor(race), keep = S.model, mdl = getModelForRace(race), kept = null, L = null, lg = null;
+  // A race that has been run and put back from its saved prediction has only
+  // names and prices, but the extras each horse had were saved with it
+  if (race._fromLock) {
+    try { L = plockAll()[rk] || null; } catch(e) {}
+    if (L && L.pxv) { kept = {}; (L.preds || []).forEach(function(p){ if (p && p.name) kept[p.name] = p.px || ''; }); }
+  }
+  try { lg = getPredictionLog(rk); } catch(e) {}
+  var winner = lg && lg.actual && lg.actual.length ? lg.actual[0] : '', ews = {}, list = [];
+  if (mdl) S.model = mdl;
+  try {
+    var P = plusRaceCtx(race, race._goingUsed || getGoingForRace(race, '') || defaultGoingFor(race));
+    eachWayOf(act, race).forEach(function(q){ ews[q.name] = q; });
+    var vp = valuePickOf(act), mp = L ? L.modelPick : modelPickOf(act);
+    list = act.map(function(r, i) {
+      var x = { race: race, r: r, rk: rk, done: false, has: {}, info: {}, rank: i + 1, score: Math.round(r.score * 100), field: act.length,
+                odds: r.odds > 1 ? r.odds : 0, res: winner ? (winner === r.name ? 'won' : 'lost') : '', plain: !!kept };
+      if (kept) PLUS_ITEMS.forEach(function(it){ if (PLUS_CODE[it.id] && (kept[r.name] || '').indexOf(PLUS_CODE[it.id]) > -1) x.has[it.id] = true; });
+      else plusHas(r, race, r._scoreComponents || {}, P, x.has, x.info);
+      plusFromPred(x, vp ? vp.runner.name : '', mp ? mp.name : '', ews);
+      x.n = Object.keys(x.has).length;
+      return x;
+    });
+  } finally { S.model = keep; }
+  return { list: list, thin: !!race._fromLock && !kept };
+}
+function plusRaceHTML(scored, race) {
+  var h = '<button type="button" class="pr-btn' + (_prOpen ? ' on' : '') + '" aria-expanded="' + _prOpen + '" onclick="togglePlusRace()">'
+        + (_prOpen ? '✕ Close Plus List' : '➕ Plus List for this race') + '</button>';
+  if (!_prOpen) return h;
+  var data = plusRaceRunners(scored, race), list = data.list, counts = {}, rk = raceKeyFor(race);
+  if (_prKey !== rk) { _prKey = rk; _prOn = []; }
+  list.forEach(function(x){ Object.keys(x.has).forEach(function(k){ counts[k] = (counts[k] || 0) + 1; }); });
+  _prOn = _prOn.filter(function(id){ return counts[id]; });          // a price move can take one away
+  var on = _prOn, any = list.filter(function(x){ return x.n > 0; }), none = list.filter(function(x){ return !x.n; });
+  var show = on.length ? any.filter(function(x){ return on.every(function(id){ return x.has[id] !== undefined; }); }) : any.slice();
+  if (_prSort === 'most') show.sort(function(a, b){ return (b.n - a.n) || (a.rank - b.rank); });
+  h += '<div class="pl-card pr-card' + (on.length ? '' : ' pr-all') + '">';
+  h += '<div class="ct" style="margin-bottom:8px">➕ Plus List · ' + esc(race.time) + ' ' + esc(race.course) + '</div>';
+  if (!any.length) {
+    return h + '<div class="pl-sum" style="margin-top:0">' + (data.thin ? 'Only names and prices are kept for this race, so its extras can\'t be worked out.' : 'No horse in this race has any extras.') + '</div></div>';
+  }
+  h += '<div class="pl-intro">The extras each horse in this race has. Tap an extra to see only the horses with it, or a horse to open its write-up below.</div>';
+  h += '<div class="pl-chips pr-chips">' + PLUS_ITEMS.filter(function(it){ return counts[it.id]; }).map(function(it) {
+    var p = on.indexOf(it.id) > -1;
+    return '<button type="button" class="pl-chip' + (p ? ' on' : '') + '" aria-pressed="' + p + '" onclick="plusRacePick(\'' + it.id + '\')">' + esc(it.label) + '<span class="n">' + counts[it.id] + '</span></button>';
+  }).join('') + '</div>';
+  var seg = function(v, label){ return '<button type="button" class="' + (_prSort === v ? 'on' : '') + '" onclick="plusRaceSort(\'' + v + '\')">' + label + '</button>'; };
+  h += '<div class="pl-ctl"><div class="wide"><div class="pl-lbl">Order</div><div class="pl-seg">' + seg('rated', 'Top rated') + seg('most', 'Most extras') + '</div></div></div>';
+  var names = on.map(plusLabel), all = names.length > 1 ? names.slice(0, -1).join(', ') + ' and ' + names[names.length - 1] : names[0];
+  if (on.length) h += '<div class="pl-sum">' + (show.length ? show.length + ' of ' + list.length + ' runners' : 'No horse here') + ' with ' + esc(all) + '.</div>';
+  var tagged = tagNamesFor(race);
+  h += '<div class="pr-list">' + show.map(function(x) {
+    return plusRowHTML(x, on, x.n + ' extra' + (x.n === 1 ? '' : 's') + ' · ' + plusOrd(x),
+      'data-h="' + esc(x.r.name) + '" onclick="plusRaceGo(this.dataset.h)"',
+      '<span class="tag-mk" data-h="' + esc(x.r.name) + '"' + (tagged[x.r.name] ? '' : ' style="display:none"') + '>★ </span>');
+  }).join('') + '</div>';
+  if (!on.length && none.length) h += '<div class="pl-sum">No extras: ' + none.map(function(x){ return esc(x.r.name); }).join(', ') + '.</div>';
+  return h + '<div class="pl-sum">The number of extras isn\'t a rating. The % is Formintel\'s chance for each horse, and already counts the score boosts.</div></div>';
 }
 
 function clearMeeting(course) {
