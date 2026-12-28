@@ -7570,7 +7570,7 @@ function plusRaceHTML(scored, race) {
   if (!any.length) {
     return h + '<div class="pl-sum" style="margin-top:0">' + (data.thin ? 'Only names and prices are kept for this race, so its extras can\'t be worked out.' : 'No horse in this race has any extras.') + '</div></div>';
   }
-  h += '<div class="pl-intro">The extras each horse in this race has. Tap an extra to see only the horses with it, or a horse to open its write-up below.</div>';
+  h += '<div class="pl-intro">The extras each horse in this race has. Tap one to see only the horses with it (swipe sideways for more), or tap a horse to open its write-up below.</div>';
   h += '<div class="pl-chips pr-chips">' + PLUS_ITEMS.filter(function(it){ return counts[it.id]; }).map(function(it) {
     var p = on.indexOf(it.id) > -1;
     return '<button type="button" class="pl-chip' + (p ? ' on' : '') + '" aria-pressed="' + p + '" onclick="plusRacePick(\'' + it.id + '\')">' + esc(it.label) + '<span class="n">' + counts[it.id] + '</span></button>';
