@@ -664,23 +664,24 @@ body{font-family:"IBM Plex Sans",sans-serif;background:var(--bg);color:var(--tex
     <div class="step-num">1</div>
     <div class="step-body">
       <h3>Get the training data</h3>
-      <p>Download the UK/Ireland racing dataset from Kaggle: <strong style="color:var(--white)">deltaromeo/horse-racing-results-ukireland-2015-2025</strong>. This is free and covers 10 years of UK and Irish racing results.</p>
+      <p>You need a file of UK and Irish results, one row per runner. The free Kaggle dataset <strong style="color:var(--white)">deltaromeo/horse-racing-results-ukireland-2015-2025</strong> has ten years in the right format. More recent results have to be added to it.</p>
     </div>
   </div>
 
   <div class="step">
     <div class="step-num">2</div>
     <div class="step-body">
-      <h3>Open the Trainer and set filters</h3>
-      <p>Open <a href="https://paulhessle-cyber.github.io/Racer/horse_racing_trainer.html" target="_blank" style="color:var(--green)">the Trainer app</a>. Set Surface to <strong style="color:var(--white)">🌿 Turf</strong>, Date Range to <strong style="color:var(--white)">2020–2026</strong>, and Origin to <strong style="color:var(--white)">🇬🇧 UK &amp; Ireland Only</strong>. This filters out older and international data that is less relevant to today's UK racing.</p>
+      <h3>Open the Trainer and load the file</h3>
+      <p>On a computer, open <a href="https://paulhessle-cyber.github.io/Racer/horse_racing_trainer.html" target="_blank" style="color:var(--green)">the Trainer</a>. Choose <strong style="color:var(--white)">🌿 Turf</strong>, leave Origin on <strong style="color:var(--white)">🇬🇧 UK &amp; Ireland Only</strong>, then load the results file. A big file can freeze the page for up to a minute.</p>
+      <div class="tip">⚡ As it loads, the Trainer works out its own rating for every finisher (<strong>FR</strong>) from the weight carried, the distance beaten and how good the race was. It doesn't use the Racing Post's RPR or Topspeed, so it doesn't matter if they're missing.</div>
     </div>
   </div>
 
   <div class="step">
     <div class="step-num">3</div>
     <div class="step-body">
-      <h3>Load the CSV and train</h3>
-      <p>Load the CSV file and tap <strong style="color:var(--white)">Train Model</strong>. Training takes a few minutes. When complete, tap <strong style="color:var(--white)">⬇ Download Model</strong> to save <code style="color:var(--green)">racing_model.json</code>.</p>
+      <h3>Train all three</h3>
+      <p>Tap <strong style="color:var(--white)">Start Training</strong>, then download the model. Do the same for <strong style="color:var(--white)">🏟 All-Weather</strong> and <strong style="color:var(--white)">🏇 Jumps</strong>, loading the same file each time. Download <strong style="color:var(--white)">form.json</strong> once, because it's the same whichever you train.</p>
     </div>
   </div>
 
@@ -688,7 +689,7 @@ body{font-family:"IBM Plex Sans",sans-serif;background:var(--bg);color:var(--tex
     <div class="step-num">4</div>
     <div class="step-body">
       <h3>Load into the Predictor</h3>
-      <p>Transfer the model file to your phone (AirDrop, WhatsApp, email). In the Predictor, tap <strong style="color:var(--white)">SETUP</strong> and load the file. The model pill in the header changes from "NO MODEL" to show accuracy stats.</p>
+      <p>Upload <code style="color:var(--green)">model_turf.json</code>, <code style="color:var(--green)">model_aw.json</code>, <code style="color:var(--green)">model_jumps.json</code> and <code style="color:var(--green)">form.json</code> to the site's <strong style="color:var(--white)">models</strong> folder. The Predictor picks them up the next time it opens. To try a model on one device only, load it in <strong style="color:var(--white)">SETUP</strong> instead.</p>
       <div class="tip">💡 Percentages come calibrated out of the box (fitted on 1,500 real races). Once you have 300+ logged races with prices, SETUP → Calibrate Now refits it to your own results and shows how often top picks at each percentage actually won.</div>
     </div>
   </div>

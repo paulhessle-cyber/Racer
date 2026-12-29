@@ -6,6 +6,7 @@
 <title>Racing Model Trainer</title>
 <script src="https://cdnjs.cloudflare.com/ajax/libs/xlsx/0.18.5/xlsx.full.min.js"></script>
 <script src="courses.js?v=1.2"></script>
+<script src="ratings.js?v=1.0"></script>
 <style>
 @import url('https://fonts.googleapis.com/css2?family=Bebas+Neue&family=IBM+Plex+Mono:wght@400;600&family=IBM+Plex+Sans:wght@300;400;600&display=swap');
 :root {
@@ -154,7 +155,7 @@ header .sub {
 
 <header>
   <h1>&#127943; Racing Trainer</h1>
-  <span class="sub">DESKTOP MODEL BUILDER · v4.0 · 25 Dec 2026 · trains v3.2 models</span>
+  <span class="sub">DESKTOP MODEL BUILDER · v5.0 · 29 Dec 2026 · trains v3.3 models</span>
 </header>
 
 <div class="container">
@@ -291,16 +292,16 @@ header .sub {
           <td class="cexample">95, 108, 115</td>
         </tr>
         <tr>
-          <td class="cname">rpr</td>
+          <td class="cname">ovr_btn</td>
           <td><span class="ctag opt">Optional</span></td>
-          <td class="cdesc">Racing Post Rating for this run. Used as an additional form signal.</td>
-          <td class="cexample">88, 102, 117</td>
+          <td class="cdesc">Lengths behind the winner. Needed for the ratings (FR), which this page works out itself: one figure for every finisher, from the weight carried, the distance beaten and how good the race was. It no longer uses the Racing Post's.</td>
+          <td class="cexample">0, 1.5, 12.25</td>
         </tr>
         <tr>
-          <td class="cname">ts</td>
+          <td class="cname">race_name, type</td>
           <td><span class="ctag opt">Optional</span></td>
-          <td class="cdesc">Topspeed rating for this run. Speed figure on a consistent scale.</td>
-          <td class="cexample">72, 85, 98</td>
+          <td class="cdesc">Race title and kind of race. Also needed for the ratings, to tell handicaps from the rest.</td>
+          <td class="cexample">Novices&rsquo; Handicap Chase, Chase</td>
         </tr>
         <tr>
           <td class="cname">age</td>
@@ -363,9 +364,10 @@ header .sub {
       <strong>v3:</strong> learns what each signal adds <em>beyond the starting price</em>.
       Every race is scored using only results from earlier days (no look-ahead), with:
       horse win and place rate, jockey and trainer win rate, draw by course, going, distance and
-      course record, freshness, Official Rating, the horse's previous RPR and Topspeed, and recent form.
+      course record, freshness, Official Rating, the horse's own ratings (FR: its last one, and the average of its best three in three years) and recent form.
       The newest 20% of races are held back to test it against the market alone.
-      The app only uses the model if it beat the market on that test.
+      The app only uses the model if it beat the market on that test. A second scoring, learned
+      without the price, is for races that have no prices yet.
     </p>
     <label style="display:flex;gap:8px;align-items:flex-start;font-size:.78rem;color:var(--tx);margin:0 0 12px;cursor:pointer;line-height:1.45">
       <input type="checkbox" id="useWeather" checked style="margin-top:3px">
@@ -399,7 +401,7 @@ header .sub {
       <button class="btn btn-o" onclick="dlForm()" title="Every horse's last three runs and its going record, for the app. The same file for all three surfaces — download it once.">&#8659; Download form.json</button>
     </div>
     <p style="color:var(--mt); font-size:.78rem; margin:-8px 0 16px; line-height:1.5;">
-      <strong style="color:var(--tx)">form.json</strong> holds every active horse's last three runs (beaten distances, running style, speed figures) and its record on each going.
+      <strong style="color:var(--tx)">form.json</strong> holds every active horse's last three runs (beaten distances, running style, ratings) and its record on each going.
       It's built from the whole results file, so it's the same whichever surface you trained — download it once and upload it to the <strong style="color:var(--tx)">models</strong> folder with the model files.
     </p>
     <div style="border:1px solid var(--bd);border-radius:8px;padding:10px 12px;margin:0 0 16px;font-size:.78rem;color:var(--mt);line-height:1.5">
@@ -456,6 +458,10 @@ var ALL_RUNS = [];
 var FORM_DATA = null;
 // Every row of the loaded file, for the one-off history export (server search)
 var ALL_ROWS = [];
+// Our own ratings (ratings.js): how many runs got one, and each horse's list
+// over each code (0 flat and all-weather, 1 jumps), most recent first
+var RATED = { n: 0, err: 'no file loaded' }, HORSE_FR = {};
+function codeOf(r) { return formType(r, isAWRow(r)) <= 1 ? 0 : 1; }
 
 // ── Running style from the race comment ────────────────────────────────
 // Racing Post comments open with where the horse raced early: "Led", "Prominent",
@@ -520,7 +526,7 @@ function buildRunIndexes(data) {
     var ob = parseFloat(r.ovr_btn);
     var btn = fin ? (pc === 1 ? 0 : (isNaN(ob) ? -1 : Math.max(0, ob))) : 20;
     var sty = runStyle(r.comment);
-    runs.push({ h: h, d: d, o: r.off || '', b: btn, s: sty });
+    runs.push({ h: h, d: d, o: r.off || '', b: btn, s: sty, f: r.fr || 0, k: codeOf(r) });
     if (d > last) last = d;
     var aw = isAWRow(r);
     var rec = perHorse[h] || (perHorse[h] = { last: '', runs: [], gb: {} });
@@ -533,6 +539,10 @@ function buildRunIndexes(data) {
     }
   });
   runs.sort(function(a, b){ return a.d < b.d ? -1 : a.d > b.d ? 1 : (a.o < b.o ? -1 : a.o > b.o ? 1 : 0); });
+  var fr = {}, end = dayNum(last) + 1;
+  runs.forEach(function(q) { if (q.f) (fr[q.h] || (fr[q.h] = [[], []]))[q.k].unshift([dayNum(q.d), q.f]); });
+  HORSE_FR = {};
+  Object.keys(fr).forEach(function(h) { HORSE_FR[h] = [FR.sum(fr[h][0], end), FR.sum(fr[h][1], end)]; });
   // form.json: horses that ran in the last 15 months of the file
   var cutoff = new Date(Date.parse(last + 'T12:00:00Z') - 456 * 86400000).toISOString().slice(0, 10);
   var horses = {}, nH = 0;
@@ -545,15 +555,17 @@ function buildRunIndexes(data) {
       var b10 = pc === 1 ? 0 : (pc >= 1 && !isNaN(ob) ? Math.round(Math.max(0, ob) * 10) : -1);
       return [dayNum(x[0]), idx(cIdx, courses, String(r.course || '').trim()), Math.round(parseDist(r.dist) * 10),
               idx(gIdx, goings, String(r.going || '').trim()), raceClassNum(r), pc, parseInt(r.ran, 10) || 0, b10,
-              parseInt(r.rpr, 10) || 0, parseInt(r.ts, 10) || 0, runStyle(r.comment), formType(r, aw),
+              r.fr || 0, runStyle(r.comment), formType(r, aw),
               Math.round((v3Odds(r) || 0) * 10)];
     });
-    horses[h] = [out, rec.gb];
+    // and its ratings over each code: [last, average of its best three in three years]
+    var q = HORSE_FR[h] || [[0, 0], [0, 0]];
+    horses[h] = [out, rec.gb, [q[0][0] ? q[0] : 0, q[1][0] ? q[1] : 0]];
     nH++;
   });
   ALL_RUNS = runs;
-  FORM_DATA = { version: 1, created: new Date().toISOString(), dataTo: last, base: '2015-01-01',
-                fields: ['day','course','distX10','going','class','pos','ran','btnX10','rpr','ts','style','type','spX10'],
+  FORM_DATA = { version: 2, created: new Date().toISOString(), dataTo: last, base: '2015-01-01', ratings: 'FR ' + FR.VERSION,
+                fields: ['day','course','distX10','going','class','pos','ran','btnX10','fr','style','type','spX10'],
                 courses: courses, goings: goings, types: FORM_TYPES, horses: horses, count: nH };
 }
 
@@ -667,7 +679,7 @@ function dlForm() {
 var trainedModel = null;
 
 var REQ_COLS = ['date','course','horse','pos','jockey','trainer','dist','going'];
-var OPT_COLS = ['draw','sp','dec','or','rpr','ts','off','age','wgt','ran','class','pattern','race_id','ovr_btn','comment'];
+var OPT_COLS = ['draw','sp','dec','or','off','age','sex','wgt','ran','class','type','race_name','pattern','race_id','ovr_btn','comment'];
 
 // ── Surface selection ─────────────────────────────────────────
 var currentSurface = 'turf'; // 'turf' or 'aw'
@@ -778,7 +790,7 @@ function isAWRow(row) {
   if ((!type || type === 'flat') && AW_ONLY_FLAT[courseNorm(row.course)]) return true;
   return false;
 }
-var filterCounts = { foreign: 0, surface: 0, date: 0, relabelled: 0 };
+var filterCounts = { foreign: 0, surface: 0, date: 0, relabelled: 0, jumped: 0 };
 
 // rpscrape-community labels all-weather FLAT races "NH Flat" — e.g. the
 // Wolverhampton 6f handicap on 2 Oct 2026 — so from late Aug 2026 every new
@@ -791,6 +803,16 @@ function effectiveType(row, aw, quiet) {
     var name = String(row.race_name || '').toLowerCase();
     var bumper = /national hunt flat|nh flat|bumper/.test(name) && parseDist(row.dist) >= 12;
     if (!bumper) { if (!quiet) filterCounts.relabelled++; return 'flat'; }
+  }
+  // And the other way round: jump races it calls "Flat" because the title doesn't
+  // say what they are. Irish bumpers ("... (Pro/Am) Flat Race") and the big Irish
+  // Gold Cups at Leopardstown, Punchestown and Fairyhouse, which are chases. About
+  // 125 races from 2022 to 2026, all with 10st or more on every horse.
+  if (type === 'flat' && V3.lbsOf(row.wgt) >= 140) {
+    var nm = String(row.race_name || '').toLowerCase(), jump = '';
+    if (/\bbumper\b/.test(nm) || (/\bflat race\b/.test(nm) && !/handicap/.test(nm) && parseDist(row.dist) >= 12)) jump = 'nh flat';
+    else if (/\bgold cup\b/.test(nm) && V3.lbsOf(row.wgt) >= 154) jump = 'chase';
+    if (jump) { if (!quiet) filterCounts.jumped++; return jump; }
   }
   return type;
 }
@@ -999,7 +1021,9 @@ function parseDataTablesHTML(text) {
 }
 
 function loadFile(f) {
-  var reader = new FileReader();
+  var reader = new FileReader(), hint = document.getElementById('dzHint'), was = hint ? hint.innerHTML : '';
+  if (hint) hint.textContent = 'Reading the file and working out the ratings. The page freezes for up to a minute…';
+  reader.onloadend = function() { if (hint) hint.innerHTML = was; };
   reader.onload = function(ev) {
     try {
       var data;
@@ -1024,11 +1048,15 @@ function loadFile(f) {
       if (!data || !data.length) { alert('No data rows found in file.'); return; }
       // Filter based on selected surface
       var totalRows = data.length;
-      filterCounts = { foreign: 0, surface: 0, date: 0, relabelled: 0 };
+      filterCounts = { foreign: 0, surface: 0, date: 0, relabelled: 0, jumped: 0 };
       ALL_CLASS_RUNS = data.map(function(r){ return { h: V3.horseKey(r.horse), d: r.date || '', c: raceClassNum(r) }; })
         .filter(function(x){ return x.h && x.d; })
         .sort(function(a, b){ return a.d < b.d ? -1 : a.d > b.d ? 1 : 0; });
       ALL_ROWS = data;
+      try {
+        if (typeof FR === 'undefined' || !FR.MODEL) throw new Error('ratings.js did not load');
+        RATED = { n: FR.rate(data), err: '' };
+      } catch (e) { RATED = { n: 0, err: e.message }; console.warn('ratings failed', e); }
       try { buildRunIndexes(data); } catch (e) { ALL_RUNS = []; FORM_DATA = null; console.warn('recent-runs index failed', e); }
       if (FORM_DATA) try { FORM_DATA.clerk = buildClerk(data); } catch (e) { console.warn('Clerk tab history failed', e); }
       var filtered = data.filter(isValidRow);
@@ -1064,25 +1092,50 @@ function missingRaceDays(runs) {
   var yest = iso(Date.now() - DAY);
   return { gaps: gaps, days: days, last: last, next: iso(ms(last) + DAY), yesterday: yest, behind: Math.max(0, Math.round((ms(yest) - ms(last)) / DAY)) };
 }
+// The droplet has scraped each day's results since 2 October 2026, so a gap
+// after that is filled by copying its files across. An older one means scraping
+// from the PC, a week at a time at most: bigger jobs got it blocked.
+var DROPLET_FROM = '2026-10-02', SCRAPE_DAYS = 7;
 function missingDaysHTML(runs) {
-  var G = missingRaceDays(runs), out = [], cmds = [];
+  var G = missingRaceDays(runs), out = [], old = [], pull = false, DAY = 86400000;
   var say = function(iso){ return new Date(iso + 'T12:00:00Z').toLocaleDateString('en-GB', { day: 'numeric', month: 'short', year: 'numeric', timeZone: 'UTC' }); };
-  var cmd = function(a, b){ return 'python "$HOME\\rpscrape\\weekly_update.py" --start ' + a.replace(/-/g, '/') + ' --end ' + b.replace(/-/g, '/') + ' --max-age-years 5'; };
+  var PY = 'python "$HOME\\rpscrape\\weekly_update.py" ';
   // Lone days are often just abandoned meetings, so they're mentioned but
   // only runs of two days or more, and recent ones, get a command
-  var recent = new Date(Date.now() - 60 * 86400000).toISOString().slice(0, 10);
+  var recent = new Date(Date.now() - 60 * DAY).toISOString().slice(0, 10);
   var want = G.gaps.filter(function(g){ return g.n > 1 || g.from >= recent; }), lone = G.gaps.filter(function(g){ return want.indexOf(g) < 0; });
   if (want.length) {
     out.push('<strong>No races at all on ' + want.reduce(function(t, g){ return t + g.n; }, 0) + ' day(s):</strong> '
-      + want.map(function(g){ return g.from === g.to ? say(g.from) : say(g.from) + ' to ' + say(g.to); }).join(', ') + '. Those results would be missing from the models and form.json.');
-    want.forEach(function(g){ cmds.push(cmd(g.from, g.to)); });
+      + want.map(function(g){ return g.from === g.to ? say(g.from) : say(g.from) + ' to ' + say(g.to); }).join(', ') + '. Those results are missing from the models and form.json.');
+    want.forEach(function(g) {
+      if (g.to >= DROPLET_FROM) pull = true;
+      if (g.from >= DROPLET_FROM) return;
+      var ms = function(d){ return Date.parse(d + 'T12:00:00Z'); }, iso = function(t){ return new Date(t).toISOString().slice(0, 10).replace(/-/g, '/'); };
+      var end = Math.min(ms(g.to), ms(DROPLET_FROM) - DAY);
+      for (var t = ms(g.from); t <= end; t += SCRAPE_DAYS * DAY) old.push(PY + '--start ' + iso(t) + ' --end ' + iso(Math.min(end, t + (SCRAPE_DAYS - 1) * DAY)));
+    });
   }
-  if (G.behind > 1) { out.push('<strong>The file ends on ' + say(G.last) + '</strong>, ' + G.behind + ' days behind.'); cmds.push(cmd(G.next, G.yesterday)); }
+  if (G.behind > 1) { out.push('<strong>The file ends on ' + say(G.last) + '</strong>, ' + G.behind + ' days behind.'); pull = true; }
   if (!out.length) return '';
   if (lone.length) out.push('Also blank, but probably just abandoned: ' + lone.map(function(g){ return say(g.from); }).join(', ') + '.');
+  var pre = function(t){ return '<pre style="margin:6px 0 0;padding:8px 10px;background:rgba(0,0,0,.25);border-radius:6px;white-space:pre-wrap;user-select:all;font-size:.72rem">' + t + '</pre>'; };
   return '<div class="alert alert-w" style="margin:10px 0;">&#9888; ' + out.join('<br>')
-    + '<div style="margin-top:8px">To fill in with rpscrape, run in PowerShell, then load the file again:</div>'
-    + '<pre style="margin:6px 0 0;padding:8px 10px;background:rgba(0,0,0,.25);border-radius:6px;white-space:pre-wrap;user-select:all;font-size:.72rem">' + cmds.join('\n') + '</pre></div>';
+    + (pull ? '<div style="margin-top:8px">To bring it up to date, run this in PowerShell on this PC, then load the file again. It copies what the droplet has scraped each night:</div>' + pre(PY + '--pull') : '')
+    + (old.length ? '<div style="margin-top:8px">' + (pull ? 'The older gap can wait. ' : '') + 'To fill it, run ' + (old.length > 1 ? 'one of these a day' : 'this') + ' in PowerShell. It scrapes the Racing Post, which blocks bigger jobs:</div>' + old.map(pre).join('') : '')
+    + '</div>';
+}
+
+// Our ratings: how many, and the best of the last year, as a check by eye
+function ratingsNoteHTML() {
+  if (!RATED.n) return '<div class="alert alert-w" style="margin-top:10px;">&#9888; <strong>The ratings couldn\'t be worked out</strong> (' + (RATED.err || 'no finishers with a weight and a beaten distance')
+    + '). Reload this page and load the file again before training: without them the models and form.json have no ratings at all.</div>';
+  var last = '', best = [null, null];
+  ALL_ROWS.forEach(function(r){ var d = String(r.date || '').slice(0, 10); if (r.fr && d > last) last = d; });
+  var from = new Date(Date.parse(last + 'T12:00:00Z') - 365 * 86400000).toISOString().slice(0, 10);
+  ALL_ROWS.forEach(function(r){ if (!r.fr || String(r.date).slice(0, 10) < from) return; var k = codeOf(r); if (!best[k] || r.fr > best[k].fr) best[k] = r; });
+  var say = function(r){ return r ? String(r.horse).replace(/\s*\([A-Z]{2,3}\)\s*$/, '') + ' ' + r.fr + ' (' + String(r.course).replace(/\s*\(IRE\)/, '') + ', ' + new Date(String(r.date).slice(0, 10) + 'T12:00:00Z').toLocaleDateString('en-GB', { day: 'numeric', month: 'short', timeZone: 'UTC' }) + ')' : '\u2014'; };
+  return '<div class="alert alert-i" style="margin-top:10px;">Ratings (FR) worked out for <strong>' + RATED.n.toLocaleString() + '</strong> runs from this file alone. Best in the last year: over jumps '
+    + say(best[1]) + ', on the flat ' + say(best[0]) + '.</div>';
 }
 
 function showDataInfo(data, fname, totalRows) {
@@ -1126,7 +1179,8 @@ function showDataInfo(data, fname, totalRows) {
       + data.length.toLocaleString() + ' ' + surfLabel + ' rows from '
       + totalRows.toLocaleString() + ' total. Removed: ' + filterCounts.surface.toLocaleString() + ' other race types/surfaces, '
       + filterCounts.foreign.toLocaleString() + ' outside UK/Ireland, ' + filterCounts.date.toLocaleString() + ' outside the date range.'
-      + (filterCounts.relabelled ? ' Fixed ' + filterCounts.relabelled.toLocaleString() + ' all-weather flat rows mislabelled "NH Flat".' : '') + '</div>'
+      + (filterCounts.relabelled ? ' Fixed ' + filterCounts.relabelled.toLocaleString() + ' all-weather flat rows mislabelled "NH Flat".' : '')
+      + (filterCounts.jumped ? ' Moved ' + filterCounts.jumped.toLocaleString() + ' rows of Irish bumpers and Gold Cup chases that were mislabelled "Flat".' : '') + '</div>'
     : '<div class="alert alert-s" style="margin-top:10px;">&#10003; ' + data.length.toLocaleString() + ' ' + surfLabel + ' rows loaded.</div>';
 
   document.getElementById('dataStats').innerHTML =
@@ -1140,6 +1194,7 @@ function showDataInfo(data, fname, totalRows) {
     + '<div style="font-size:.75rem;color:var(--mt);font-family:\'IBM Plex Mono\',monospace;margin-bottom:6px;">'
     + 'Date range: ' + dateMin + ' &rarr; ' + dateMax + '</div>'
     + (function(){ try { return missingDaysHTML(ALL_RUNS); } catch (e) { console.warn('missing days', e); return ''; } })()
+    + (function(){ try { return ratingsNoteHTML(); } catch (e) { console.warn('ratings note', e); return ''; } })()
     + clerkNoteHTML()
     + filterNote;
   document.getElementById('dataStats').style.display = 'block';
@@ -1224,7 +1279,7 @@ var V3 = {
           'btn','btnNA','sty','styNA','lone','dbias'],
   NAMES: ['Horse win rate','Horse place rate','Jockey win rate','Trainer win rate','Draw (course + stall)',
           'Going record','Distance record','Course record','Freshness','Official Rating vs field','No Official Rating',
-          'Last RPR vs field','No previous RPR','Last Topspeed vs field','No previous Topspeed',
+          'Last rating vs field','No previous rating','Best three ratings vs field','No ratings in the file',
           'Recent form (last 3 runs)','No form',
           'Weight carried vs field','Age vs field',
           'Price on soft/heavy ground','Price in big fields','Price on a wet day',
@@ -1360,7 +1415,7 @@ var V3 = {
             0, V3.drawBias(st, x)];
   },
 
-  // Centre OR / last RPR / last TS on the field average of known values, in 10s
+  // Centre OR / last rating / best three on the field average of known values, in 10s
   // of lbs; weight carried (10s of lbs) and age (years) likewise, 0 = unknown;
   // beaten distances and running style on the field average of known values.
   // Lone front-runner: the only habitual leader (style 3.25+) with nobody else
@@ -1412,7 +1467,7 @@ var V3 = {
 // ── Training (v3) ──────────────────────────────────────────────
 // What changed from v2 and why:
 //  * No look-ahead. v2 built horse/jockey/trainer stats from ALL rows,
-//    including the race being scored, and used the RPR/Topspeed earned IN
+//    including the race being scored, and used the ratings earned IN
 //    that race. Its accuracy figures were inflated by knowing the result.
 //    v3 walks the data day by day: features for a race use only results
 //    from earlier days, exactly what the app knows before the off.
@@ -1896,12 +1951,14 @@ async function trainModel() {
   var DB = {}, DBG = {};      // draw bias: 'course|trip band' (and '|going') -> [runners L, M, H, wins L, M, H]
   var popN = 0, popW = 0, popP = 0;
   var st = { HS: HS, JS: JS, TS: TS, CD: CD, DB: DB, pop: 0.1, popP: 0.3 };
-  // Each horse's last 3 runs before the race day, from every surface (ALL_RUNS)
-  var FS = {}, fsp = 0, allR = ALL_RUNS || [];
+  // Each horse's last 3 runs before the race day, from every surface (ALL_RUNS),
+  // and its ratings: flat and all-weather together, jumps apart
+  var FS = {}, RS = {}, fsp = 0, allR = ALL_RUNS || [];
   function advanceFS(beforeDate) {
     while (fsp < allR.length && allR[fsp].d < beforeDate) {
       var q = allR[fsp], a = FS[q.h] || (FS[q.h] = []);
       a.unshift({ b: q.b, s: q.s }); if (a.length > 3) a.length = 3;
+      if (q.f) (RS[q.h] || (RS[q.h] = [[], []]))[q.k].unshift([dayNum(q.d), q.f]);
       fsp++;
     }
   }
@@ -1911,6 +1968,7 @@ async function trainModel() {
 
   function prep(r, ran, rain) {
     var h = V3.horseKey(r.horse), H = HS[h], F = FS[h] || [];
+    var fr = RS[h] ? FR.sum(RS[h][codeOf(r)], dayNum(r.date)) : [0, 0];
     var days = 0;
     if (horseLastRun[h] && r.date) {
       var d1 = new Date(horseLastRun[h]), d2 = new Date(r.date);
@@ -1919,7 +1977,7 @@ async function trainModel() {
     return { h: h, j: V3.personKey(r.jockey), t: V3.personKey(r.trainer), c: V3.courseKey(r.course),
              stall: parseInt(r.draw) || 0, dist: parseDist(r.dist), gs: V3.goingScore(r.going),
              days: days, or: parseInt(r.or) || 0,
-             lr: H ? (H.lr || 0) : 0, lt: H ? (H.lt || 0) : 0, lp: H ? (H.lp || []) : [],
+             lr: fr[0], lt: fr[1], lp: H ? (H.lp || []) : [],
              lbs: V3.lbsOf(r.lbs || r.wgt), age: parseInt(r.age) || 0, ran: ran || 0, rain: rain || 0,
              lb: F.map(function(z){ return z.b; }), ls: F.map(function(z){ return z.s; }) };
   }
@@ -1927,7 +1985,7 @@ async function trainModel() {
   function update(r) {
     var x = prep(r), pos = parsePos(r.pos), h = x.h;
     popN++; if (pos === 1) popW++; if (pos > 0 && pos <= 3) popP++;
-    if (!HS[h]) HS[h] = { r:0, w:0, p:0, gw:{}, dw:{}, cw:{}, lp:[], lr:0, lt:0, tr:'', bfDate:'', bfCourse:'', bfSP:0, bfPos:0, bfCls:0, sex:'', gelded:false };
+    if (!HS[h]) HS[h] = { r:0, w:0, p:0, gw:{}, dw:{}, cw:{}, lp:[], tr:'', bfDate:'', bfCourse:'', bfSP:0, bfPos:0, bfCls:0, sex:'', gelded:false };
     var H = HS[h];
     H.r++;
     if (x.t && !H.tr) H.tr = x.t;
@@ -1935,9 +1993,6 @@ async function trainModel() {
     if (pos > 0 && pos <= 3) H.p++;
     H.lc = raceClassNum(r);            // class of this run, for the next run's class change
     H.lp.unshift(pos); if (H.lp.length > 3) H.lp.length = 3;
-    var rpr = parseInt(r.rpr) || 0, ts = parseInt(r.ts) || 0;
-    if (rpr > 0) H.lr = rpr;
-    if (ts > 0)  H.lt = ts;
     var sexVal = (r.sex || '').toUpperCase().trim();
     if (sexVal) { if (H.sex === 'C' && sexVal === 'G') { H.gelded = true; H.geldedDate = r.date || ''; } H.sex = sexVal; }
     var spVal = v3Odds(r);
@@ -2014,7 +2069,7 @@ async function trainModel() {
                   : nowC === lastC ? CLS_SAME : CLS_UP;
         nRow++;
       });
-      races.push({ s: s, n: rs.length, w: wins[0], d: date, gs: V3.goingScore(rs[0].going), aw: isAWRow(rs[0]),
+      races.push({ s: s, n: rs.length, w: wins[0], d: date, h: fiIsHandicap(rs[0].race_name), gs: V3.goingScore(rs[0].going), aw: isAWRow(rs[0]),
                    rain: wx ? wx[0] : null, gust: wx ? wx[1] : null });
     });
     for (k = i; k < j; k++) update(sorted[k]);
@@ -2049,18 +2104,29 @@ async function trainModel() {
   var fitF = await v3Fit(trainR, 1 + K, V, LAMBDA, 'Market + Formintel');
   pf.style.width = '70%';
 
+  // How often the top pick won and placed. Joint top picks (joint favourites,
+  // mostly) share it: the file lists runners in finishing order from 2025, so
+  // taking the first of them always took the one that finished best, which made
+  // the price look a point or two better than it was.
+  function topPick(rc, pr) {
+    var mx = Math.max.apply(null, pr), n = 0, w = 0, pl = 0;
+    for (var a = 0; a < rc.n; a++) {
+      if (pr[a] < mx - 1e-9) continue;
+      n++; if (a === rc.w) w++;
+      var p = POS[rc.s + a]; if (p > 0 && p <= 3) pl++;
+    }
+    return [w / n, pl / n];
+  }
   function evaluate(rs, th, P) {
     var ll = 0, top = 0, topPl = 0, vb = 0, vw = 0, vpnl = 0;
     rs.forEach(function(rc) {
-      var pr = v3RaceProbs(rc, th, P, V), best = 0;
+      var pr = v3RaceProbs(rc, th, P, V), t = topPick(rc, pr);
       for (var a = 0; a < rc.n; a++) {
-        if (pr[a] > pr[best]) best = a;
         var sp = SPv[rc.s + a];
         if (pr[a] * sp > 1.10) { vb++; if (a === rc.w) { vw++; vpnl += sp - 1; } else vpnl -= 1; }
       }
       ll += Math.log(pr[rc.w]);
-      if (best === rc.w) top++;
-      var bp = POS[rc.s + best]; if (bp > 0 && bp <= 3) topPl++;
+      top += t[0]; topPl += t[1];
     });
     return { ll: ll / rs.length, top: top / rs.length, place: topPl / rs.length,
              vb: vb, vw: vw, vroi: vb ? vpnl / vb : 0 };
@@ -2073,8 +2139,32 @@ async function trainModel() {
   log('TEST value bets (model × SP > 1.10): ' + eF.vb.toLocaleString() + ' bets, ' + eF.vw + ' won, ROI at SP '
       + (eF.vroi * 100).toFixed(1) + '%', eF.vroi > 0 ? 'ok' : 'info');
 
-  // ── Final fit on everything, for export ───────────────────────
+  // ── The same signals with no price, for races that aren't priced up yet ──
+  // Handicaps and other races are learned apart: the weights level a handicap
+  // up, so a rating or a mark means something different there. It's worth most
+  // over jumps (28.1% of unseen races found, against 26.8% with one for all).
+  var VN = function(row, p) { return MKX[p] ? 0 : X[row * K + p]; };   // the MKX ones only mean anything with a price
+  async function fitNoPrice(rs, label) {
+    var H = rs.filter(function(rc){ return rc.h; }), O = rs.filter(function(rc){ return !rc.h; });
+    if (H.length < 500 || O.length < 500) { var one = (await v3Fit(rs, K, VN, LAMBDA, label)).th; return { h: one, o: one }; }
+    return { h: (await v3Fit(H, K, VN, LAMBDA, label + ', handicaps')).th, o: (await v3Fit(O, K, VN, LAMBDA, label + ', other races')).th };
+  }
+  function evaluateNP(rs, np) {
+    var ll = 0, top = 0, pl = 0;
+    rs.forEach(function(rc) {
+      var pr = v3RaceProbs(rc, rc.h ? np.h : np.o, K, VN), t = topPick(rc, pr);
+      ll += Math.log(pr[rc.w]); top += t[0]; pl += t[1];
+    });
+    return { ll: ll / rs.length, top: top / rs.length, place: pl / rs.length };
+  }
+  var eN = evaluateNP(testR, await fitNoPrice(trainR, 'Without prices'));
+  log('TEST with no prices (unseen races): top pick won ' + (eN.top * 100).toFixed(1) + '%, log-score ' + eN.ll.toFixed(4), 'ok');
+  pf.style.width = '78%';
+
+  // ── Final fits on everything, for export ──────────────────────
   var fitAll = await v3Fit(races, 1 + K, V, LAMBDA, 'Final fit on all races');
+  pf.style.width = '84%';
+  var fitNP = await fitNoPrice(races, 'Final fit without prices');
   pf.style.width = '88%';
   var th = fitAll.th;
 
@@ -2106,8 +2196,8 @@ async function trainModel() {
     var s = HS[h], o = { r: s.r, w: s.w, p: s.p };
     if (s.w) { o.gw = s.gw; o.dw = s.dw; o.cw = s.cw; }
     if (s.lp && s.lp.length) o.lp = s.lp;
-    if (s.lr) o.lr = s.lr;
-    if (s.lt) o.lt = s.lt;
+    var q = (HORSE_FR[h] || [])[currentSurface === 'jumps' ? 1 : 0];
+    if (q && q[0]) { o.lr = q[0]; o.lt = q[1]; }     // our ratings: its last, and the average of its best three
     var lcx = useAll && LC[h] !== undefined ? LC[h] : s.lc;
     if (lcx) o.lc = lcx;              // last run's class, any surface (0/omitted = unknown, e.g. last ran in Ireland)
     if (s.tr) o.tr = s.tr;
@@ -2122,18 +2212,21 @@ async function trainModel() {
   var s0 = bW.reduce(function(a, b){ return a + b; }, 0); bW = bW.map(function(w){ return w / s0; });
 
   trainedModel = {
-    version:          '3.2',
+    version:          '3.3',
     created:          new Date().toISOString(),
     surface:          currentSurface,
     trainingRecords:  rawData.length,
     dataTo:           races[races.length - 1].d,
     v3: { keys: V3.KEYS, names: V3.NAMES, mkt: th[0], coef: th.slice(1), devig: 'power', weather: haveWx,
           test: { races: testR.length, from: testR[0].d, marketLL: eM.ll, modelLL: eF.ll,
-                  marketTop: eM.top, modelTop: eF.top, valueBets: eF.vb, valueWins: eF.vw, valueROI: eF.vroi } },
+                  marketTop: eM.top, modelTop: eF.top, valueBets: eF.vb, valueWins: eF.vw, valueROI: eF.vroi },
+          // for races with no prices: h handicaps, o others
+          np: { h: fitNP.h, o: fitNP.o, test: { races: testR.length, from: testR[0].d, top: eN.top, place: eN.place, ll: eN.ll, marketTop: eM.top } } },
+    ratings:          { v: FR.VERSION, runs: RATED.n },    // horseStats lr and lt are ours (FR), not RPR and Topspeed
     weights:          bW,
     featureNames:     ['Horse Win Rate','Horse Place Rate','Jockey Win Rate','Trainer Win Rate','Draw Bias (course)',
                        'Going Preference','Distance Preference','Course Record','Freshness','Market Confidence (SP)',
-                       'Official Rating (OR)','Racing Post Rating (RPR)'],
+                       'Official Rating (OR)','Formintel rating (FR)'],
     winAccuracy:      eF.top,
     placeAccuracy:    eF.place,
     racesEvaluated:   testR.length,
@@ -2191,6 +2284,7 @@ async function trainModel() {
     + '<tr><td>Log-score per race (higher is better)</td><td>' + eM.ll.toFixed(4) + '</td><td>' + eF.ll.toFixed(4) + '</td></tr>'
     + '<tr><td>Value bets at SP (model × SP &gt; 1.10)</td><td>—</td><td>' + eF.vb.toLocaleString() + ' bets, ROI ' + (eF.vroi * 100).toFixed(1) + '%</td></tr>'
     + '</tbody></table>'
+    + '<div style="margin-top:8px;font-size:.8rem">With no prices at all, its top pick won <strong>' + pct(eN.top) + '</strong> of the same races and placed in ' + pct(eN.place) + '. The app uses that scoring until a race is priced up.</div>'
     + '<div style="margin-top:8px;font-size:.8rem">' + verdict + '</div>'
     + '<div style="margin-top:4px;font-size:.73rem;color:var(--mt)">Test races were never used for fitting. The exported model is then refitted on all ' + races.length.toLocaleString() + ' races.</div>';
   document.getElementById('accDisplay').style.display = 'block';
@@ -2248,14 +2342,14 @@ function selectJsonText() {
 // ── Sample template download ────────────────────────────────────
 function dlTemplate() {
   var rows = [
-    'date,course,race_id,dist,going,horse,age,wgt,draw,jockey,trainer,sp,or,rpr,ts,pos,ran,class,pattern',
-    '2024-06-18,Ascot,999001,1m,Good To Firm,Charming Prince (IRE),5,9-2,3,F Dettori,J Gosden,4/1,108,112,95,1,12,Class 1,Group 2',
-    '2024-06-18,Ascot,999001,1m,Good To Firm,Silver Bullet (GB),4,9-0,7,W Buick,C Appleby,11/2F,104,108,90,2,12,Class 1,Group 2',
-    '2024-06-18,Ascot,999001,1m,Good To Firm,Desert King (GB),6,9-3,1,R Hughes,A P OBrien,10/1,102,105,88,3,12,Class 1,Group 2',
-    '2024-06-18,Ascot,999001,1m,Good To Firm,Morning Light (IRE),5,8-12,11,J Doyle,W Haggas,6/1F,99,101,85,4,12,Class 1,Group 2',
-    '2024-06-19,Newmarket,999002,6f,Good,Fast Motion (GB),3,9-1,2,O Murphy,R Hannon,3/1F,95,98,82,1,8,Class 2,',
-    '2024-06-19,Newmarket,999002,6f,Good,Quicksilver (IRE),4,9-1,5,P Hanagan,K Burke,7/2,93,95,80,2,8,Class 2,',
-    '2024-06-19,Newmarket,999002,6f,Good,Noble Quest (GB),3,8-11,8,L Dettori,R Charlton,8/1,90,92,78,3,8,Class 2,',
+    'date,course,race_id,race_name,type,dist,going,horse,age,wgt,draw,jockey,trainer,sp,or,pos,ovr_btn,ran,class,pattern',
+    '2024-06-18,Ascot,999001,Example Stakes,Flat,1m,Good To Firm,Charming Prince (IRE),5,9-2,3,F Dettori,J Gosden,4/1,108,1,0,12,Class 1,Group 2',
+    '2024-06-18,Ascot,999001,Example Stakes,Flat,1m,Good To Firm,Silver Bullet (GB),4,9-0,7,W Buick,C Appleby,11/2,104,2,1.5,12,Class 1,Group 2',
+    '2024-06-18,Ascot,999001,Example Stakes,Flat,1m,Good To Firm,Desert King (GB),6,9-3,1,R Hughes,A P OBrien,10/1,102,3,2.75,12,Class 1,Group 2',
+    '2024-06-18,Ascot,999001,Example Stakes,Flat,1m,Good To Firm,Morning Light (IRE),5,8-12,11,J Doyle,W Haggas,6/1F,99,4,4,12,Class 1,Group 2',
+    '2024-06-19,Newmarket,999002,Example Handicap,Flat,6f,Good,Fast Motion (GB),3,9-1,2,O Murphy,R Hannon,3/1F,95,1,0,8,Class 2,',
+    '2024-06-19,Newmarket,999002,Example Handicap,Flat,6f,Good,Quicksilver (IRE),4,9-1,5,P Hanagan,K Burke,7/2,93,2,0.5,8,Class 2,',
+    '2024-06-19,Newmarket,999002,Example Handicap,Flat,6f,Good,Noble Quest (GB),3,8-11,8,L Dettori,R Charlton,8/1,90,3,2,8,Class 2,',
   ];
   var blob = new Blob([rows.join('\n')], { type:'text/csv' });
   var url  = URL.createObjectURL(blob);

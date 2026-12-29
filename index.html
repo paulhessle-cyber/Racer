@@ -408,7 +408,7 @@ input,textarea{font-family:var(--sans)}
 </svg></span>
     <div>
       <h1>Form<b>intel</b></h1>
-      <div class="ver">v16.0 · 28 Dec 2026</div>
+      <div class="ver">v17.0 · 29 Dec 2026</div>
     </div>
   </div>
   <div style="display:flex;align-items:center;gap:8px">
@@ -906,10 +906,11 @@ input,textarea{font-family:var(--sans)}
       <div class="h-sec-hdr"><div class="h-sec-num">6</div><div class="h-sec-ttl">Pace analysis</div></div>
       <p class="h-p">Each horse's running style comes from the race comments on its last three runs ("Led", "Prominent", "Held up"…), from <strong>form.json</strong>, which the trainer builds from your results file. The app then assesses the whole race. Horses that aren't in the file fall back to a guess from their form figures.</p>
       <div class="h-card-row">
-        <div class="h-card"><div class="h-card-ttl">🟠 Front-runner</div><p>Led or raced prominently in its recent runs (shown as L-P-L: led, prominent, led). Gets a bonus as lone leader; penalised in contested pace.</p></div>
+        <div class="h-card"><div class="h-card-ttl">🟠 Front-runner</div><p>Led or raced prominently in its recent runs (shown as L-P-L: led, prominent, led). Gets a bonus as lone leader (not in handicap chases, where it hasn't beaten the price); penalised in contested pace.</p></div>
         <div class="h-card"><div class="h-card-ttl">🟣 Closer</div><p>Usually held up. Benefits when pace is contested; penalised in slow-run races.</p></div>
       </div>
-      <div class="h-callout h-gold"><span class="ci">💡</span><div>Draw position interacts with pace style. Each race also shows how often each third of the stalls (low, middle, high) has won at that course and trip, from the model file. Tap a horse for its last three runs: beaten distances, RPR, Topspeed, going record and any rider's claim.</div></div>
+      <div class="h-callout h-gold"><span class="ci">💡</span><div>Draw position interacts with pace style. Each race also shows how often each third of the stalls (low, middle, high) has won at that course and trip, from the model file. Tap a horse for its last three runs: beaten distances, ratings, going record and any rider's claim.</div></div>
+      <div class="h-callout h-info"><span class="ci">⚡</span><div><strong>FR</strong> is Formintel's own rating, one for every finisher, worked out from the results alone: the weight carried, how far it was beaten and how good the race was. It's in pounds and higher is better: 45 to 75 for everyday flat handicappers, 130 and up for the best, with jumps ratings running higher. It replaces the Racing Post's RPR and Topspeed.</div></div>
     </div>
 
     <!-- Jockey & Trainer -->
@@ -941,7 +942,7 @@ input,textarea{font-family:var(--sans)}
     <div class="h-sec">
       <div class="h-sec-hdr"><div class="h-sec-num">9</div><div class="h-sec-ttl">Setting the going</div></div>
       <p class="h-p">Always check the official going report on race day — racingpost.com or the racecourse website. Going can change between morning and race time. Your going selection is remembered between races and is not reset when you switch races.</p>
-      <div class="h-callout h-info"><span class="ci">🌱</span><div><strong>Auto-going:</strong> when a card loads, the going is fetched from live racecourse data and set for you. You can change it any time — a manual choice always wins for the rest of the session.</div></div>
+      <div class="h-callout h-info"><span class="ci">🌱</span><div><strong>Auto-going:</strong> when a card loads, the going is fetched from live racecourse data and set for you. You can change it any time — a manual choice always wins for the rest of the session. Where a course reports its chase and hurdles tracks separately, each race uses its own.</div></div>
       <table class="h-going">
         <thead><tr><th>Going</th><th>Conditions</th></tr></thead>
         <tbody>
@@ -1346,9 +1347,10 @@ function classifyPace(formStr) {
 // ── RECENT RUNS — models/form.json (built by the trainer) ──
 //
 // Each active horse's last three runs from the results file, on every
-// surface: date, course, trip, going, class, position, beaten distance, RPR,
-// Topspeed, how it raced early (read from the race comment) and SP, plus its
-// record on each kind of going. Optional: without the file the app works as
+// surface: date, course, trip, going, class, position, beaten distance, rating
+// (FR, Formintel's own, worked out by the trainer), how it raced early (read
+// from the race comment) and SP, plus its record on each kind of going and its
+// ratings over each code. Optional: without the file the app works as
 // before, guessing running style from the racecard form figures.
 // ══════════════════════════════════════════════════════════
 var FORM_URL = 'models/form.json';
@@ -1376,7 +1378,10 @@ function formDateOf(day) { return new Date(formBaseMs() + day * 86400000).toISOS
 // its going record { F|G|Y|S|H|A: [runs, wins, placed] }; null if not in the file.
 //   run: { date, course, dist (furlongs), going, cls, pos (below 0 = did not
 //          finish), ran, btn (lengths behind the winner; 0 won, -1 unknown),
-//          rpr, ts, style (0 unknown, 1 held up … 4 led), type, sp }
+//          fr (our rating; files made before 30 Dec 2026 have rpr and ts
+//          instead), style (0 unknown, 1 held up … 4 led), type, sp }
+//   rt: [flat and all-weather, jumps], each [last rating, average of its best
+//       three in three years] or 0
 function formRecord(name, beforeISO) {
   var F = S.formData;
   if (!F || !name) return null;
@@ -1400,10 +1405,10 @@ function formRecord(name, beforeISO) {
       return { date: formDateOf(g(a, 'day')), course: (F.courses || [])[g(a, 'course')] || '',
                dist: g(a, 'distX10') / 10, going: (F.goings || [])[g(a, 'going')] || '', cls: g(a, 'class'),
                pos: g(a, 'pos'), ran: g(a, 'ran'), btn: (b === undefined || b < 0) ? -1 : b / 10,
-               rpr: g(a, 'rpr'), ts: g(a, 'ts'), style: g(a, 'style'), type: (F.types || [])[g(a, 'type')] || '',
+               fr: g(a, 'fr'), rpr: g(a, 'rpr'), ts: g(a, 'ts'), style: g(a, 'style'), type: (F.types || [])[g(a, 'type')] || '',
                sp: g(a, 'spX10') / 10 };
     });
-    out = { runs: runs, going: rec[1] || {} };
+    out = { runs: runs, going: rec[1] || {}, rt: rec[2] || null };
   }
   cache[ck] = out;
   return out;
@@ -1491,11 +1496,12 @@ function formLast3HTML(fr, style) {
   if (style) p.push('<span style="white-space:nowrap">' + esc(style.letters) + '</span>');
   return p.join(' · ');
 }
-// One run, in full: "12 Oct 26 · Kempton · 7f · Std · C4 AW — 2nd/9, btn ½L · RPR 78 · TS 65 · prominent · SP 5/1"
+// One run, in full: "12 Oct 26 · Kempton · 7f · Std · C4 AW — 2nd/9, btn ½L · FR 78 · prominent · SP 5/1"
 function formRunLine(x) {
   var place = x.pos === 1 ? 'won (' + (x.ran || '?') + ' ran)' : x.pos > 0 ? ordinal(x.pos) + ' of ' + (x.ran || '?') + (x.btn > 0 ? ', beaten ' + fmtBtn(x.btn) : '') : (NONFIN_LABEL[String(x.pos)] || 'did not finish') + (x.ran ? ' (' + x.ran + ' ran)' : '');
   var bits = [fmtFormDate(x.date), x.course, fmtTrip(x.dist), goingAbbr(x.going), (x.cls ? 'C' + x.cls + ' ' : '') + (x.type || '')];
   var tail = [];
+  if (x.fr) tail.push('FR ' + x.fr);
   if (x.rpr) tail.push('RPR ' + x.rpr);
   if (x.ts) tail.push('TS ' + x.ts);
   if (x.style) tail.push(STYLE_WORD[x.style]);
@@ -1503,13 +1509,65 @@ function formRunLine(x) {
   return bits.filter(Boolean).join(' · ') + ' — ' + place + (tail.length ? ' · ' + tail.join(' · ') : '');
 }
 function ordinal(n) { var s = ['th','st','nd','rd'], v = n % 100; return n + (s[(v - 20) % 10] || s[v] || s[0]); }
-// Speed figures over the last three runs
-function formSpeed(fr) {
+// ── Ratings ──────────────────────────────────────────────────
+// FR is Formintel's own rating, one for every finisher, worked out by the
+// trainer from the results alone (ratings.js): the weight carried, how far the
+// horse was beaten and how good the race was. In pounds, higher is better.
+// Flat and all-weather runs share a scale; jumps runs have their own, so a
+// horse is only ever compared on the code it's running over today.
+function isJumpsRace(race) { return /jump|nh/i.test((race && race.surface) || ''); }
+function sameCode(x, race) { return (x.type === 'Flat' || x.type === 'AW') === !isJumpsRace(race); }
+// Over the last three runs, today's code only: { lab, last, best, lastTs,
+// bestTs }. RPR and Topspeed only come from a form.json made before 30 Dec 2026.
+function formRatings(fr, race) {
   if (!fr || !fr.runs.length) return null;
-  var r3 = fr.runs.slice(0, 3), rp = r3.map(function(x){ return x.rpr; }).filter(Boolean), ts = r3.map(function(x){ return x.ts; }).filter(Boolean);
-  if (!rp.length && !ts.length) return null;
-  return { lastRpr: r3[0].rpr || 0, bestRpr: rp.length ? Math.max.apply(null, rp) : 0,
-           lastTs: r3[0].ts || 0, bestTs: ts.length ? Math.max.apply(null, ts) : 0 };
+  var r3 = fr.runs.slice(0, 3).filter(function(x){ return sameCode(x, race); });
+  if (!r3.length) return null;
+  var top = function(k) { return Math.max.apply(null, r3.map(function(x){ return x[k] || 0; })); };
+  var k = top('fr') > 0 || (S.formData && S.formData.ratings) ? 'fr' : 'rpr';
+  if (!top(k) && !(k === 'rpr' && top('ts'))) return null;
+  return { lab: k === 'fr' ? 'FR' : 'RPR', last: r3[0][k] || 0, best: top(k),
+           lastTs: k === 'fr' ? 0 : r3[0].ts || 0, bestTs: k === 'fr' ? 0 : top('ts') };
+}
+// The two figures the models use: [last rating, average of its best three in
+// three years] over today's code. From form.json, which has every horse that
+// ran in the last 15 months on any surface, else from the model file. Models
+// trained before 30 Dec 2026 hold the last RPR and Topspeed there instead.
+function ratingPair(name, race, m) {
+  if (m && m.ratings) {
+    var fr = formRecord(name), q = fr && fr.rt ? fr.rt[isJumpsRace(race) ? 1 : 0] : null;
+    if (q && q[0] > 0) return q;
+  }
+  var H = horseStat(name, m);
+  return H ? [H.lr || 0, H.lt || 0] : [0, 0];
+}
+// A handicap's own scale: weight less mark is the same for every runner,
+// apart from claims, penalties and horses out of the handicap. The commonest
+// value among the riders who don't claim, or null if they don't line up.
+function handicapBase(runners) {
+  var c = {}, n = 0, base = null;
+  (runners || []).forEach(function(r) {
+    var or = parseInt(r.or, 10) || 0, lbs = r.wst ? r.wst * 14 + (r.wlbs || 0) : 0;
+    if (r._nr || !or || !lbs || claimOf(r)) return;
+    c[lbs - or] = (c[lbs - or] || 0) + 1; n++;
+  });
+  Object.keys(c).forEach(function(d) { if (base === null || c[d] > c[base]) base = d; });
+  return base !== null && c[base] >= 3 && c[base] >= 0.5 * n ? +base : null;
+}
+function isHandicapRace(race) { return fiIsHandicap(race && race.title); }
+function vsMark(d) { return d > 0 ? d + ' above' : d < 0 ? -d + ' below' : 'level with'; }
+// The mark a horse really runs off today: its official rating, less the
+// rider's claim, plus any penalty (or pounds it's out of the handicap).
+// base = handicapBase() of the race, or null when it isn't a handicap.
+function markToday(r, base) {
+  var or = parseInt(r.or, 10) || 0, cl = claimOf(r), extra = 0;
+  if (!or) return null;
+  if (base !== null && r.wst) {
+    var conv = cl ? claimConvention(claimSourceOf(r)).conv : 'gross';
+    if (conv === 'net' || conv === 'gross') extra = r.wst * 14 + (r.wlbs || 0) + (conv === 'net' ? cl : 0) - or - base;
+    if (!(extra > 0 && extra <= 21)) extra = 0;
+  }
+  return { mark: or - cl + extra, or: or, claim: cl, extra: extra };
 }
 
 // ── Riders' claims ───────────────────────────────────────────
@@ -1663,16 +1721,19 @@ function assessPace(runners) {
   return { scenario: scenario, fronts: fronts, closers: closers, fieldSize: active.length, known: known, label: label };
 }
 
+function isHandicapChase(race) { return raceKind(race) === 'chase' && fiIsHandicap(race && race.title); }
+
 // ── Pace adjustment multiplier for a single runner ────────
 // Given the pace scenario, return a score multiplier
 function paceAdjust(runner, paceInfo, race) {
   var s = paceInfo.scenario;
   var n = paceInfo.fieldSize || 10;
 
-  // Base pace multiplier
+  // Base pace multiplier. In handicap chases a lone leader gets nothing: from
+  // Dec 2021 to Dec 2026 they won 83 times where their prices said 85.
   var mult = 1.0;
   if (runner._pace === 'front') {
-    if (s === 'lone_front') mult = 1.12;
+    if (s === 'lone_front') mult = isHandicapChase(race) ? 1.0 : 1.12;
     else if (s === 'contested') mult = 0.88;
   } else if (runner._pace === 'closer') {
     if (s === 'contested')  mult = 1.06;
@@ -1710,7 +1771,7 @@ function paceAdjust(runner, paceInfo, race) {
 }
 
 // ── Pace scenario banner text ──────────────────────────────
-function paceBannerHTML(paceInfo) {
+function paceBannerHTML(paceInfo, race) {
   var s = paceInfo.scenario;
   var frontNames = paceInfo.fronts.map(function(r){ return r.name.split(' ')[0]; }).join(', ');
   var closerNames = paceInfo.closers.map(function(r){ return r.name.split(' ')[0]; }).join(', ');
@@ -1721,7 +1782,7 @@ function paceBannerHTML(paceInfo) {
     icon = '🟢';
     text = '<strong>Lone front-runner scenario.</strong> '
       + (frontNames ? frontNames + ' likely to lead uncontested.' : 'One horse likely to lead.')
-      + ' Front-runners often hold on from here — watch the market.';
+      + (isHandicapChase(race) ? ' In handicap chases that hasn\'t beaten the price, so it doesn\'t add to its score.' : ' Front-runners often hold on from here — watch the market.');
   } else if (s === 'contested') {
     cls  = 'pace-contested';
     icon = '🟠';
@@ -2752,13 +2813,13 @@ function rawScoreMdl(r, race, ctx) {
     distBonus = longDistWins > 0 ? Math.min(longDistWins / Math.max(H.w,1), 0.3) * 0.08 : 0;
   }
 
-  // Speed figures (TS/RPR from model supplement) — ranked within today's field.
-  // Only active once model_supplement.py has enriched the models.
-  var spdScore = 0.45, spdOn = !!(m.speedSupplement);
+  // Ratings, ranked within today's field: the average of its best three (60%)
+  // and its last (40%). Older model files have the best Topspeed and RPR.
+  var spdScore = 0.45, spdOn = !!(m.ratings || m.speedSupplement);
   if (spdOn) {
-    var sc = speedCtx(race), sTot = 0, sW = 0;
-    if (H.ts && sc.ts.length >= 2) { sTot += rankIn(H.ts, sc.ts, 'desc') * 0.6; sW += 0.6; }
-    if (H.rp && sc.rp.length >= 2) { sTot += rankIn(H.rp, sc.rp, 'desc') * 0.4; sW += 0.4; }
+    var sc = ratingCtx(race), q = ratingParts(r.name, race, m), sTot = 0, sW = 0;
+    if (q[0] && sc.a.length >= 2) { sTot += rankIn(q[0], sc.a, 'desc') * 0.6; sW += 0.6; }
+    if (q[1] && sc.b.length >= 2) { sTot += rankIn(q[1], sc.b, 'desc') * 0.4; sW += 0.4; }
     spdScore = sW ? sTot / sW : 0.45;
   }
 
@@ -3518,16 +3579,20 @@ function buildHorseNote(r, race, scored) {
     fr.runs.slice(0, 3).forEach(function(x) {
       L.push('<span style="font-family:var(--mono);font-size:.62rem;color:var(--mt)">• ' + esc(formRunLine(x)) + '</span>');
     });
-    var spd = formSpeed(fr);
+    var spd = formRatings(fr, race);
     if (spd) {
-      var field = (scored || []).filter(function(x){ return !x._nr; });
-      var bestR = field.map(function(x){ var q = formSpeed(formRecord(x.name)); return q ? q.bestRpr : 0; });
-      var rk = spd.bestRpr ? 1 + bestR.filter(function(v){ return v > spd.bestRpr; }).length : 0;
+      var field = (scored || []).filter(function(x){ return !x._nr; }), ours = spd.lab === 'FR', code = isJumpsRace(race) ? 1 : 0;
+      // ours: ranked on the average of its best three in three years, else on the best of the last 3 runs
+      var fig = function(f){ if (ours) return f && f.rt && f.rt[code] ? f.rt[code][1] : 0; var q = formRatings(f, race); return q ? q.best : 0; };
+      var mine = fig(fr), rk = mine ? 1 + field.filter(function(x){ return fig(formRecord(x.name)) > mine; }).length : 0;
       var sBits = [];
-      if (spd.lastRpr || spd.bestRpr) sBits.push('RPR ' + (spd.lastRpr || '—') + ' last time' + (spd.bestRpr > spd.lastRpr ? ', best ' + spd.bestRpr + ' in the last 3' : ''));
+      if (spd.last || spd.best) sBits.push(spd.lab + ' ' + (spd.last || '—') + ' last time' + (spd.best > spd.last ? ', best ' + spd.best + ' in the last 3' : ''));
+      if (ours && mine && mine !== spd.last) sBits.push('best three average ' + mine);
       if (spd.lastTs || spd.bestTs) sBits.push('Topspeed ' + (spd.lastTs || '—') + (spd.bestTs > spd.lastTs ? ' (best ' + spd.bestTs + ')' : ''));
-      L.push('⚡ <b>Speed figures</b> — ' + sBits.join(' · ')
-        + (rk && field.length > 2 ? ' · ' + (rk === 1 ? '<b>top</b>' : ordinal(rk)) + ' best recent RPR in this field' : '') + '.');
+      var ff = (field.filter(function(x){ return x.name === r.name; })[0]) || r, mk = markToday(ff, isHandicapRace(race) ? handicapBase(field) : null);
+      if (ours && mk && spd.best) sBits.push(vsMark(spd.best - mk.mark) + ' today\'s mark of ' + mk.mark);
+      L.push('⚡ <b>Ratings</b> — ' + sBits.join(' · ')
+        + (rk && field.length > 2 ? ' · ' + (ours ? 'rated ' : '') + (rk === 1 ? '<b>top</b>' : ordinal(rk)) + (ours ? ' of the ' + field.length : ' best recent RPR in this field') : '') + '.');
     }
     var gTxt = getGoingForRace(race, (document.getElementById('gsel') || {}).value || '') || (race && race.going) || '';
     var gb = goingBandOf(gTxt, race && race.surface === 'aw');
@@ -3620,6 +3685,11 @@ function toggleHorseNote(id) {
 // matters — language models will otherwise invent a horse's last run, a
 // trainer's recent record or a pedigree with complete confidence, and those
 // inventions look exactly like the real thing.
+// The scale runs from 1 (very sharp) to 5 (very galloping), so a bare "4/5" read as sharp
+function sharpnessText(t) {
+  var w = ['', 'very sharp', 'sharp', 'fair, neither sharp nor galloping', 'galloping', 'very galloping'][t.sharpness];
+  return w ? w + ' (' + t.sharpness + ' on a scale from 1, very sharp, to 5, very galloping)' : 'sharpness not recorded';
+}
 function buildAIBrief(scored, race, paceInfo) {
   var going = getGoingForRace(race, (document.getElementById('gsel') || {}).value || '') || race.going || 'unknown';
   var when  = race.date || ukTodayISO();
@@ -3645,8 +3715,12 @@ function buildAIBrief(scored, race, paceInfo) {
   L.push('- Course: ' + (race.course || '?') + '   Time: ' + (race.time || '?'));
   L.push('- Distance: ' + (race.dist || '?') + '   Class: ' + (race.cls || 'unknown') + '   Going: ' + going
          + (race.title ? '   Race: ' + race.title : ''));
+  var gLine = courseGoingText(race.course), kindB = raceKind(race);
+  if (splitGoing(gLine)) L.push('- The course reports its tracks separately ("' + gLine + '"). The going above is the one for this race.');
+  else if (gLine && !manualGoing(race) && mainGoing(gLine) === going && plainGoing(gLine).length > going.length + 2) L.push('- Going in full: ' + plainGoing(gLine));
   L.push('- Runners: ' + active.length);
   if (paceInfo && paceInfo.label) L.push('- Pace shape: ' + paceInfo.label);
+  if (paceInfo && paceInfo.scenario === 'lone_front' && isHandicapChase(race)) L.push('- In my results, lone leaders in handicap chases won no more often than their price said (83 times, 85 expected), so the model gives no bonus for it here.');
   var dbB = raceDrawBias(race);
   if (dbB) L.push('- ' + drawBiasText(dbB, race) + ' These are plain win rates — the prices may already allow for the bias.');
   else if (!/jump|nh/i.test(race.surface || '')) {
@@ -3664,7 +3738,7 @@ function buildAIBrief(scored, race, paceInfo) {
     var t = getCourseTrait(race.course);
     if (t) {
       var hand = { L:'left-handed', R:'right-handed', S:'straight', F8:'figure-of-eight' }[t.hand] || t.hand;
-      L.push('- Course character: ' + hand + ', sharpness ' + t.sharpness + '/5, ' + t.terrain
+      L.push('- Course character: ' + hand + ', ' + sharpnessText(t) + ', ' + t.terrain
              + ', ' + t.finish + ' finish, ' + t.runIn + ' run-in. ' + (t.notes || ''));
     }
   }
@@ -3676,8 +3750,23 @@ function buildAIBrief(scored, race, paceInfo) {
   L.push('Model % = Formintel\'s chance. Mkt % = the price\'s chance with the bookmaker margin removed.');
   L.push('Style = how it raced early in each of its last 3 runs, most recent first (L led, P prominent, M midfield, H held up, ? not recorded).');
   L.push('');
-  L.push('| # | Horse | Model % | Odds | Mkt % | Jockey | Claim | Trainer | OR | Draw | No. | Age | Wgt | Form | Days | Style | Headgear |');
-  L.push('|---|-------|---------|------|-------|--------|-------|---------|----|------|-----|-----|-----|------|------|-------|----------|');
+  var hcB = isHandicapRace(race) ? handicapBase(active) : null, codeB = isJumpsRace(race) ? 'over jumps' : 'on the flat or all-weather';
+  var rate = {}, labB = '', extraB = false;
+  active.forEach(function(r) {
+    var q = formRatings(formRecord(r.name), race), mk = markToday(r, hcB);
+    if (q && q.best) labB = q.lab;
+    if (mk && mk.extra) extraB = true;
+    rate[r.name] = { best: q ? q.best : 0, mark: mk };
+  });
+  if (labB) {
+    L.push((labB === 'FR' ? 'FR = Formintel\'s own rating for a run, in pounds, higher is better: from the weight carried, the distance beaten and how good the race was.' : 'RPR = Racing Post Rating.')
+      + ' The ' + labB + ' column is the best of its last 3 runs ' + codeB + '.');
+    L.push(labB + ' vs mark = that, less today\'s mark (OR, less any claim' + (extraB ? ', plus any penalty or pounds out of the handicap' : '') + '). In my results that gap told me nothing the price hadn\'t: use it to understand a price, not as an edge.');
+    L.push('');
+  }
+  var lb2 = labB || 'FR';
+  L.push('| # | Horse | Model % | Odds | Mkt % | Jockey | Claim | Trainer | OR | ' + lb2 + ' | ' + lb2 + ' vs mark | Draw | No. | Age | Wgt | Form | Days | Style | Headgear |');
+  L.push('|---|-------|---------|------|-------|--------|-------|---------|----|----|----|------|-----|-----|-----|------|------|-------|----------|');
   scored.forEach(function(r, i) {
     if (r._nr) return;
     var ai = active.indexOf(r);
@@ -3689,7 +3778,8 @@ function buildAIBrief(scored, race, paceInfo) {
       + (r.odds > 1 ? r.odds.toFixed(2) : '—') + ' | ' + mkt + ' | '
       + ((r.jockey || '—').replace(/\s*\(\d+\)/, '').replace(/\|/g,'')) + ' | ' + (cl ? cl + 'lb' : '—') + ' | '
       + ((r.trainer || '—').replace(/\|/g,'')) + ' | '
-      + (r.or || '—') + ' | ' + (realStall(r, race) || '?') + ' | ' + (clothOf(r) || '—') + ' | '
+      + (r.or || '—') + ' | ' + ((rate[r.name] || {}).best || '—') + ' | ' + (function(q){ var d = q && q.best && q.mark ? q.best - q.mark.mark : null; return d === null ? '—' : (d > 0 ? '+' : '') + d; })(rate[r.name]) + ' | '
+      + (realStall(r, race) || '?') + ' | ' + (clothOf(r) || '—') + ' | '
       + (r.age || '—') + ' | ' + wgt + ' | '
       + (r.form || '—') + ' | ' + (r.daysSince != null ? r.daysSince : '—') + ' | '
       + sty + ' | ' + (r._headgear || '—') + ' |');
@@ -3708,18 +3798,17 @@ function buildAIBrief(scored, race, paceInfo) {
     L.push('## Recent runs (most recent first)');
     L.push('');
     L.push('From my results file, which runs to ' + (S.formData.dataTo || '?') + ' — anything since then is only in the Form column above.');
-    L.push('Each run: date · course · trip · going · class and type — result, beaten distance · RPR · Topspeed · how it raced early · SP.');
+    L.push('Each run: date · course · trip · going · class and type — result, beaten distance · ' + (labB === 'RPR' ? 'RPR · Topspeed' : 'FR') + ' · how it raced early · SP.');
     L.push('Going record = runs-wins-placed on each kind of ground over the whole file; today\'s ground is ' + (GOING_BAND_LABEL[gb] || going) + '.');
     L.push('');
     scored.forEach(function(r, i) {
       if (r._nr) return;
       var fr = formRecord(r.name);
       if (!fr || !fr.runs.length) { L.push('**' + (i + 1) + '. ' + r.name + '** — no runs in the results file (debutant, or no UK/Irish run in 15 months).'); L.push(''); return; }
-      var sp = formSpeed(fr), bits = [];
-      if (sp) {
-        if (sp.lastRpr || sp.bestRpr) bits.push('RPR last ' + (sp.lastRpr || '—') + ', best of last 3 ' + (sp.bestRpr || '—'));
-        if (sp.lastTs || sp.bestTs) bits.push('Topspeed last ' + (sp.lastTs || '—') + ', best ' + (sp.bestTs || '—'));
-      }
+      var sp = formRatings(fr, race), bits = [], rt = fr.rt ? fr.rt[isJumpsRace(race) ? 1 : 0] : null;
+      if (sp && (sp.last || sp.best)) bits.push(sp.lab + ' last ' + (sp.last || '—') + ', best of last 3 ' + (sp.best || '—'));
+      if (rt && rt[1]) bits.push((bits.length ? '' : 'FR ') + 'best three in three years average ' + rt[1]);
+      if (sp && (sp.lastTs || sp.bestTs)) bits.push('Topspeed last ' + (sp.lastTs || '—') + ', best ' + (sp.bestTs || '—'));
       var gr = fr.going || {}, gTxt = ['F', 'G', 'Y', 'S', 'H', 'A'].filter(function(k){ return gr[k] && gr[k][0]; })
         .map(function(k){ return GOING_BAND_LABEL[k] + ' ' + gr[k].join('-') + (k === gb ? ' (today)' : ''); });
       if (gb && !(gr[gb] && gr[gb][0])) gTxt.unshift('never run on ' + GOING_BAND_LABEL[gb]);
@@ -3740,6 +3829,12 @@ function buildAIBrief(scored, race, paceInfo) {
     var cc = classChange(r, race);
     if (cc) flags.push('- ' + r.name + ': ' + (cc.diff > 0 ? 'drops in class' : 'rises in class') + ' — Class ' + cc.from + ' last time, Class ' + cc.to + ' today'
       + (cc.diff > 0 ? ' (an easier race)' : ' (a harder race)'));
+    if (kindB === 'chase' && S.formData) {
+      var cr = (formRecord(r.name) || { runs: [] }).runs.slice(0, 3);
+      if (!cr.length) flags.push('- ' + r.name + ': no runs in the results file, so I can\'t say whether it has run over fences');
+      else if (!cr.some(function(x){ return x.type === 'Chase'; })) flags.push('- ' + r.name + ': NO CHASE in its last ' + (cr.length === 1 ? 'run' : cr.length + ' runs') + ' (' + cr.map(function(x){ return (x.type || '?').replace('NH Flat', 'bumper').toLowerCase(); }).join(', ')
+        + '). ' + (cr.length < 3 ? 'That\'s all I have for it, so this may be its first over fences.' : 'I only hold its last 3 runs, so I can\'t say if it has ever run over fences.'));
+    }
     if (r._mv === 'steam') flags.push('- ' + r.name + ': odds shortening');
     else if (r._mv === 'drift') flags.push('- ' + r.name + ': odds drifting');
     if (r._jockeyWas) flags.push('- ' + r.name + ': jockey change (was ' + r._jockeyWas + ')');
@@ -3762,7 +3857,7 @@ function buildAIBrief(scored, race, paceInfo) {
 function predLogSummaryLines() {
   var log = [];
   try { log = getPredLog(); } catch(e) {}
-  var n = 0, tw = 0, nO = 0, pnl = 0, fw = 0, nF = 0, from = '', to = '';
+  var n = 0, tw = 0, nO = 0, pnl = 0, fw = 0, nF = 0, nB = 0, from = '', to = '';
   var B = { above: { n: 0, w: 0, exp: 0, pnl: 0 }, near: { n: 0, w: 0, exp: 0, pnl: 0 }, below: { n: 0, w: 0, exp: 0, pnl: 0 } };
   (log || []).forEach(function(e) {
     var P = e.predictions || [], win = (e.actual || [])[0];
@@ -3777,6 +3872,7 @@ function predLogSummaryLines() {
     var full = !e.fieldSize || e.fieldSize === P.length;
     if (!full || P.some(function(p){ return !(p.odds > 1) || !(p.score >= 0); })) return;
     var mk = powerDevig(P.map(function(p){ return p.odds; }));
+    nB++;
     P.forEach(function(p, i) {
       var gap = p.score - 100 * mk[i], b = gap >= 3 ? B.above : gap <= -3 ? B.below : B.near, won = p.name === win;
       b.n++; if (won) b.w++; b.exp += p.score / 100; b.pnl += won ? p.odds - 1 : -1;
@@ -3788,6 +3884,7 @@ function predLogSummaryLines() {
   out.push('## What my logged results say (' + n.toLocaleString() + ' races, ' + from + ' to ' + to + ')');
   out.push('- Top pick won ' + pc(tw, n) + (nO ? '; level-stakes return at the logged prices ' + (pnl >= 0 ? '+' : '') + (100 * pnl / nO).toFixed(1) + '% per bet' : '') + '.');
   if (nF) out.push('- Market favourite won ' + pc(fw, nF) + ' of the same races.');
+  if (nB) out.push('- The next lines compare each runner with its price, so they only count the ' + nB.toLocaleString() + ' races (' + Math.round(100 * nB / n) + '%) where every runner had one.');
   [['above', '3+ points ABOVE its price (margin removed)'], ['near', 'within 3 points of its price'], ['below', '3+ points BELOW its price']].forEach(function(k) {
     var b = B[k[0]];
     if (b.n < 30) return;
@@ -3833,7 +3930,7 @@ function buildMeetingBrief(meeting) {
     if (t) {
       var hand = { L:'left-handed', R:'right-handed', S:'straight', F8:'figure-of-eight' }[t.hand] || t.hand;
       L.push('## Course');
-      L.push('- ' + meeting.course + ': ' + hand + ', sharpness ' + t.sharpness + '/5, '
+      L.push('- ' + meeting.course + ': ' + hand + ', ' + sharpnessText(t) + ', '
              + t.terrain + ', ' + t.finish + ' finish, ' + t.runIn + ' run-in.');
       if (t.notes) L.push('- ' + t.notes);
       L.push('');
@@ -3988,7 +4085,15 @@ function showResults(scored, race, paceInfo) {
 
   // Odds quality warning
   var oddsEnteredCount = scored.filter(function(r){ return r.odds > 0; }).length;
-  if (oddsEnteredCount === 0) {
+  var npT = w._noPrice ? ((getModelForRace(race) || S.model || {}).v3 || {}).np : null, pcT = function(x){ return Math.round(100 * x) + '%'; };
+  if (npT && oddsEnteredCount === 0) {
+    h += '<div class="al alw">⚠ No prices yet, so this goes on form, ratings, marks and records alone. '
+      + (npT.test && npT.test.top ? 'In testing that found the winner ' + pcT(npT.test.top) + ' of the time, against ' + pcT(npT.test.marketTop) + ' for the starting-price favourite. ' : '')
+      + 'Look again once it\'s priced up.</div>';
+  } else if (npT) {
+    var noP = scored.length - oddsEnteredCount;
+    h += '<div class="al alw">⚠ No price yet for ' + noP + ' runner' + (noP > 1 ? 's' : '') + ', so ' + (noP > 1 ? 'they go' : 'it goes') + ' on form and ratings, and the rest on their prices. Look again once all are priced.</div>';
+  } else if (oddsEnteredCount === 0) {
     h += '<div class="al alw">⚠ No odds entered — prediction is based on form figures, OR and jockey only. '
       + 'The market is the strongest signal: enter decimal odds from your bookmaker for a meaningful prediction. '
       + 'Without odds, this is little better than sorting by Official Rating.</div>';
@@ -3999,7 +4104,7 @@ function showResults(scored, race, paceInfo) {
   }
 
   // Pace banner
-  h += paceBannerHTML(paceInfo);
+  h += paceBannerHTML(paceInfo, race);
   recordClaimVote(race, scored);
 
   // Draw bias at this course and trip (from the model file)
@@ -4439,7 +4544,7 @@ function persistTodaysCards(meetings) {
         races.sort(function(a,b){ return a.time < b.time ? -1 : 1; });
       }
       localStorage.setItem(cardKey(m.course),
-        JSON.stringify({ course: m.course, going: getGoingForRace({ course: m.course }, '') || '', races: races }));
+        JSON.stringify({ course: m.course, going: (S.goingManual || {})[goingCourseKey(m.course)] || courseGoingText(m.course), races: races }));
     } catch(e) { failed.push(m.course); }
   });
   if (failed.length && !S._quotaWarned) {
@@ -4745,7 +4850,7 @@ function selRace(i) {
   if (!known || !setGoingDropdown(known)) gsel.value = raceSurf === 'aw' ? 'Standard' : 'Good';
   var selNow = S.sel;
   refreshCourseGoing(S.sel.course).then(function(g){
-    if (S.sel === selNow && g && !(S.goingManual || {})[goingCourseKey(selNow.course)]) setGoingDropdown(g);
+    if (S.sel === selNow && g && !manualGoing(selNow)) setGoingDropdown(getGoingForRace(selNow, ''));
   });
   // Track which surface's going has been user-chosen
   S._currentSurface = raceSurf;
@@ -4785,7 +4890,7 @@ var V3 = {
           'btn','btnNA','sty','styNA','lone','dbias'],
   NAMES: ['Horse win rate','Horse place rate','Jockey win rate','Trainer win rate','Draw (course + stall)',
           'Going record','Distance record','Course record','Freshness','Official Rating vs field','No Official Rating',
-          'Last RPR vs field','No previous RPR','Last Topspeed vs field','No previous Topspeed',
+          'Last rating vs field','No previous rating','Best three ratings vs field','No ratings in the file',
           'Recent form (last 3 runs)','No form',
           'Weight carried vs field','Age vs field',
           'Price on soft/heavy ground','Price in big fields','Price on a wet day',
@@ -4921,7 +5026,7 @@ var V3 = {
             0, V3.drawBias(st, x)];
   },
 
-  // Centre OR / last RPR / last TS on the field average of known values, in 10s
+  // Centre OR / last rating / best three on the field average of known values, in 10s
   // of lbs; weight carried (10s of lbs) and age (years) likewise, 0 = unknown;
   // beaten distances and running style on the field average of known values.
   // Lone front-runner: the only habitual leader (style 3.25+) with nobody else
@@ -5052,6 +5157,10 @@ function v3ModelProbs(active, race, m) {
   // first v3 turf model (+0.0008) was inside that.
   if (m.v3.test && !(m.v3.test.modelLL > m.v3.test.marketLL + V3_MIN_GAIN)) return null;
   for (var i = 0; i < active.length; i++) if (!(active[i].odds > 1)) return null;
+  return V3.probs(v3Rows(active, race, m), active.map(function(r){ return r.odds; }), m.v3);
+}
+// A field's V3 features, as the trainer works them out
+function v3Rows(active, race, m) {
   var st = { HS: m.horseStats || {}, JS: m.jockeyStats || {}, TS: m.trainerStats || {},
              CD: m.courseDrawStats || {}, DB: m.drawBias || null, pop: m.popWinRate || 0.1, popP: m.popPlaceRate || 0.3 };
   var c = V3.courseKey(race.course), dist = parseDist(race.dist);
@@ -5071,26 +5180,59 @@ function v3ModelProbs(active, race, m) {
     if (!lp.length && H && H.lp) lp = H.lp;          // feed gave no form: use the model's history
     // Last 3 runs from form.json: beaten lengths (a non-finisher counts as 20,
     // as in training) and running style; empty when the file isn't loaded
-    var fr = formRecord(r.name), F3 = fr ? fr.runs.slice(0, 3) : [];
+    var fr = formRecord(r.name), F3 = fr ? fr.runs.slice(0, 3) : [], rt = ratingPair(r.name, race, m);
     return V3.raw({ h: h, j: V3.personKey(r.jockey), t: V3.personKey(r.trainer), c: c,
                     stall: realStall(r, race), dist: dist,
                     gs: gsEff,
                     days: r.daysSince > 0 ? r.daysSince : 0, or: parseInt(r.or) || 0,
-                    lr: H ? (H.lr || 0) : 0, lt: H ? (H.lt || 0) : 0, lp: lp,
+                    lr: rt[0], lt: rt[1], lp: lp,
                     lbs: modelWeightLbs(r, m),
                     age: parseInt(r.age) || 0, ran: active.length, rain: dayRain,
                     lb: F3.map(function(x){ return x.pos < 0 ? 20 : x.btn; }),
                     ls: F3.map(function(x){ return x.style; }) }, st);
   });
-  V3.centre(rows);
-  return V3.probs(rows, active.map(function(r){ return r.odds; }), m.v3);
+  return V3.centre(rows);
+}
+// ── Races that aren't priced up yet ──
+// The trainer's second scoring, learned without the price (v3.np, in models
+// from 30 Dec 2026; handicaps and other races apart): what the evening before
+// and early morning have to go on.
+// Once some runners are priced it sets how much of the race they have between
+// them, and their prices share that out. Older models: null, and the hand-set
+// score is used as before.
+function noPriceProbs(active, race, m) {
+  var np = m && m.v3 && m.v3.np, coef = np && np[isHandicapRace(race) ? 'h' : 'o'];
+  if (!coef || !race || !active || active.length < 2) return null;
+  // (with no weight on the market, the prices handed to V3.probs don't matter)
+  var p = V3.probs(v3Rows(active, race, m), active.map(function(){ return 2; }), { mkt: 0, coef: coef }), ix = [], share = 0, book = 0;
+  active.forEach(function(r, i) { if (r.odds > 1) { ix.push(i); share += p[i]; book += 1 / r.odds; } });
+  if (!ix.length || ix.length === active.length) return p;
+  // Prices only ever overstate a horse's chance (the margin), so if theirs add
+  // up to less than that share, the unpriced runners have the rest
+  var T = Math.min(share, book), rest = (1 - T) / (1 - share), lo = 1, hi = 60, k, it;
+  for (it = 0; it < 60; it++) {                        // the power method, to add up to T instead of 1
+    k = (lo + hi) / 2;
+    if (ix.reduce(function(t, i){ return t + Math.pow(1 / active[i].odds, k); }, 0) > T) lo = k; else hi = k;
+  }
+  var q = ix.map(function(i){ return Math.pow(1 / active[i].odds, k); }), tq = q.reduce(function(a, b){ return a + b; }, 0) || 1;
+  p = p.map(function(x){ return x * rest; });
+  ix.forEach(function(i, j){ p[i] = T * q[j] / tq; });
+  return p;
 }
 
 // Composite figure -> final probabilities. Attaches _raw (composite) and _v3
 // (trained model, when present) to each runner so both can be logged.
 function finalProbsFor(blendNorm, active, ctx, race) {
   var raw = powerScaleProbs(blendNorm);
-  active.forEach(function(r, i){ r._raw = raw[i]; r._v3 = undefined; });
+  active.forEach(function(r, i){ r._raw = raw[i]; r._v3 = undefined; r._noPrice = false; });
+  if (!everyPriced(active)) {
+    var np = null;
+    try { np = noPriceProbs(active, race, race ? getModelForRace(race) : null); } catch(e) { console.warn('no-price scoring:', e); }
+    if (np && np.every(function(x){ return x >= 0; })) {
+      active.forEach(function(r, i){ r._raw = np[i]; r._noPrice = true; });
+      return np;
+    }
+  }
   var v3 = null;
   try { v3 = v3ModelProbs(active, race, race ? getModelForRace(race) : null); } catch(e) { v3 = null; }
   if (v3) {
@@ -5651,10 +5793,7 @@ document.addEventListener('DOMContentLoaded', function() {
   var gselEl = document.getElementById('gsel');
   if (gselEl) gselEl.addEventListener('change', function(){
     // Your choice applies to the selected race's course only
-    if (S.sel && S.sel.course) {
-      if (!S.goingManual) S.goingManual = {};
-      S.goingManual[goingCourseKey(S.sel.course)] = gselEl.value;
-    }
+    if (S.sel && S.sel.course) setManualGoing(S.sel, gselEl.value);
   });
   var pd = document.getElementById('pdfDrop');
   if (pd) {
@@ -6169,7 +6308,9 @@ function updatePPGoing(going) {
   var r = (S.currentRaces || S.races || [])[0];
   if (!r) return;
   if (!S.goingManual) S.goingManual = {};
-  S.goingManual[goingCourseKey(r.course)] = going;
+  var k = goingCourseKey(r.course);
+  Object.keys(S.goingManual).forEach(function(x){ if (x.indexOf(k + '|') === 0) delete S.goingManual[x]; });
+  S.goingManual[k] = going;
   runPlacepot();
 }
 function ppGoingFor(race) {
@@ -6177,22 +6318,27 @@ function ppGoingFor(race) {
   return getGoingForRace(race, el ? el.value : '');
 }
 
-// ── Speed figure context (from model supplement) ──────────────────
-// Per-race cache of the field's TS/RPR figures so runners can be ranked
-// against today's actual opposition. Populated only when the models have
-// been enriched by model_supplement.py (model.speedSupplement present).
-function speedCtx(race) {
+// ── Ratings within a race, for the form score ─────────────────────
+// [ability, last run]: our own two figures, or from a model file made before
+// 30 Dec 2026 the best Topspeed and RPR that model_supplement.py added to it
+function ratingParts(name, race, m) {
+  if (m && m.ratings) { var p = ratingPair(name, race, m); return [p[1], p[0]]; }
+  var H = (m && m.speedSupplement && horseStat(name, m)) || {};
+  return [H.ts || 0, H.rp || 0];
+}
+// The field's figures, kept per race so each runner can be ranked in them
+function ratingCtx(race) {
   var act = (race.runners || []).filter(function(r){ return !r._nr; });
-  var sig = act.map(function(r){ return r.name; }).join('|');
-  if (race._spdCtx && race._spdCtx.m === S.model && race._spdCtx.sig === sig) return race._spdCtx;
-  var tsArr = [], rpArr = [];
-  act.forEach(function(r){
-    var H = horseStat(r.name, S.model) || {};
-    if (H.ts) tsArr.push(H.ts);
-    if (H.rp) rpArr.push(H.rp);
+  var sig = act.map(function(r){ return r.name; }).join('|'), c = race._rtCtx;
+  if (c && c.m === S.model && c.f === S.formData && c.sig === sig) return c;
+  c = { a: [], b: [], m: S.model, f: S.formData, sig: sig };
+  act.forEach(function(r) {
+    var q = ratingParts(r.name, race, S.model);
+    if (q[0]) c.a.push(q[0]);
+    if (q[1]) c.b.push(q[1]);
   });
-  race._spdCtx = { ts: tsArr, rp: rpArr, m: S.model, sig: sig };
-  return race._spdCtx;
+  race._rtCtx = c;
+  return c;
 }
 
 // ── Beaten-favourite detection (reusable) ─────────────────────────
@@ -8954,6 +9100,84 @@ function bfRunnerToAppRunner(r, i) {
 // only when we genuinely don't know. Returns '' if nothing is known, so the
 // caller's own default applies.
 function goingCourseKey(c) { return String(c || '').toLowerCase().replace(/\([^)]*\)/g, '').replace(/[^a-z]/g, ''); }
+// chase, hurdle, bumper, aw or flat; jumps if the title doesn't say which
+function raceKind(race) {
+  var t = String((race && (race.title || race.name || race.marketName)) || '').toLowerCase();
+  if (/\b(hrd|hurdles?)\b/.test(t)) return 'hurdle';
+  if (/\b(chs|chase|steeplechase)\b/.test(t)) return 'chase';
+  if (/\b(nhf|inhf|bumper)\b|\bnh flat\b|national hunt flat/.test(t)) return 'bumper';
+  return race && race.surface === 'aw' ? 'aw' : isJumpsRace(race) ? 'jumps' : 'flat';
+}
+// Some courses report their tracks separately, and it reaches us as one line:
+//   "Hurdle: good to soft-soft in places; chase: good"
+//   "Hurdle: Gd To Sft-Gd In Plcs; Chase: Gd-Gd To Sft In Plcs; Aw: Standard To Slow"
+//   "Aw: Standard; Turf: Good To Firm"
+// Up to v16 none of these were understood, so every race there was scored as
+// Good. Returns { chase, hurdle, bumper, aw, turf, straight, round, rest } with
+// what was given, or null when there's one going for the whole course.
+var GOING_WORD = /\b(firm|good|soft|heavy|yielding|standard|slow|fast)\b/i;
+function plainGoing(t) {
+  return String(t || '').replace(/\bgd\b/gi, 'good').replace(/\bsft\b/gi, 'soft').replace(/\b(fm|frm)\b/gi, 'firm').replace(/\b(hvy|hy)\b/gi, 'heavy')
+    .replace(/\b(yld|yldg|yield)\b/gi, 'yielding').replace(/\bstd\b/gi, 'standard').replace(/\bslw\b/gi, 'slow').replace(/\bplcs?\b/gi, 'places')
+    .replace(/^[\s;:,.()\-\u2013]+|[\s;:,.(\-\u2013]+$/g, '').replace(/^([^(]*)\)+/, '$1').replace(/\s+/g, ' ');
+}
+function splitGoing(raw) {
+  var s = String(raw || ''), re = /\b(chase|hurdles?|bumper|nh flat|all[- ]weather|a\.?w|turf|flat|straight|round)\b\.?(?:\s+(?:course|track|mile))?\s*[:\-\u2013]\s*/gi, m, L = [], out = {}, n = 0;
+  while ((m = re.exec(s))) {
+    var w = m[1].toLowerCase();
+    L.push({ k: /^hurdle/.test(w) ? 'hurdle' : /^nh/.test(w) ? 'bumper' : /^a/.test(w) ? 'aw' : w === 'flat' ? 'turf' : w, a: m.index, b: re.lastIndex });
+  }
+  if (!L.length) {                                      // "Good (chase course), good to soft (hurdle course)"
+    re = /([^;,()]+)\(\s*(chase|hurdles?|straight|round)\b[^()]*\)/gi;
+    while ((m = re.exec(s))) if (GOING_WORD.test(plainGoing(m[1]))) { out[m[2].toLowerCase().replace(/^hurdles$/, 'hurdle')] = plainGoing(m[1]); n++; }
+    return n > 1 ? out : null;
+  }
+  L.forEach(function(x, i) {
+    var t = plainGoing(s.slice(x.b, i + 1 < L.length ? L[i + 1].a : s.length));
+    if (GOING_WORD.test(t)) { out[x.k] = t; n++; }
+  });
+  var lead = plainGoing(s.slice(0, L[0].a));
+  if (GOING_WORD.test(lead)) { out.rest = lead; n++; }
+  return n ? out : null;
+}
+// One going, as the dropdown has it: "Good to soft-good in places" -> Good To
+// Soft. Irish terms go to the nearest British one, as the server does.
+function mainGoing(t) {
+  var g = plainGoing(t).toLowerCase().split(/\s*[(,;\u2013]|-/)[0].replace(/\s*\/\s*/, ' to ').trim();   // "Standard / Slow" too
+  if (/yielding to soft/.test(g)) return 'Soft';
+  if (/yielding/.test(g)) return 'Good To Soft';
+  if (/soft to heavy/.test(g)) return 'Heavy';
+  return g.replace(/\b[a-z]/g, function(c){ return c.toUpperCase(); });
+}
+// The going for one race out of a course's line
+function goingForKind(raw, race) {
+  var q = splitGoing(raw);
+  if (!q) return mainGoing(raw) || raw;
+  var kind = raceKind(race), long = parseDist((race && race.dist) || '') > 8, first = q[Object.keys(q)[0]];
+  if (kind === 'aw' && !q.aw) return isAWGoing(first) ? mainGoing(first) : '';
+  var turf = q.turf || q.rest, pick = kind === 'aw' ? q.aw
+    : kind === 'chase' ? q.chase || turf || q.hurdle
+    : kind === 'flat' ? (long ? q.round || q.straight : q.straight || q.round) || turf || q.hurdle || q.chase
+    : q[kind] || q.hurdle || turf || q.chase;           // bumpers are run on the hurdles track
+  return mainGoing(pick || first);
+}
+// The course's going as it was announced, for saving and for the AI briefs
+function courseGoingText(course) {
+  var m = S.goingByCourse || {};
+  return m[goingCourseKey(course)] || m[course] || '';
+}
+// Your own choice of going counts for the course's other races too, unless its
+// tracks are reported separately: then for races on the same track.
+function manualGoing(race) {
+  var man = S.goingManual || {}, k = goingCourseKey(race && race.course);
+  return man[k + '|' + raceKind(race)] || man[k] || '';
+}
+function setManualGoing(race, going) {
+  if (!S.goingManual) S.goingManual = {};
+  var k = goingCourseKey(race.course);
+  if (splitGoing(courseGoingText(race.course))) S.goingManual[k + '|' + raceKind(race)] = going;
+  else S.goingManual[k] = going;
+}
 // Remember a course's official going (from the proxy or a server snapshot)
 function noteCourseGoing(course, going) {
   if (!course || !going) return;
@@ -8969,27 +9193,28 @@ function noteCourseGoing(course, going) {
 function refreshCourseGoing(course, maxAgeMs) {
   var base = getProxyUrl(), k = goingCourseKey(course);
   var at = (S.goingFetchedAt || {})[k] || 0;
-  if (!base || !course) return Promise.resolve(getGoingForRace({ course: course }, ''));
+  if (!base || !course) return Promise.resolve(courseGoingText(course));
   if (Date.now() - at < (maxAgeMs || 10 * 60000)) return Promise.resolve(S.goingByCourse[k]);
   var c = String(course).replace(/\s*\(.*?\)\s*/g, '').trim();
   return fetch(base + '/going?course=' + encodeURIComponent(c))
     .then(function(r){ return r.ok ? r.json() : null; })
-    .then(function(d){ if (d && d.going) noteCourseGoing(course, d.going); return getGoingForRace({ course: course }, ''); })
-    .catch(function(){ return getGoingForRace({ course: course }, ''); });
+    .then(function(d){ if (d && d.going) noteCourseGoing(course, d.going); return courseGoingText(course); })
+    .catch(function(){ return courseGoingText(course); });
 }
 // Going for scoring a race: your own choice for that course if you changed
-// the dropdown while on one of its races, else the course's official going,
-// else what was recorded when it was last predicted, else the fallback.
+// the dropdown while on one of its races, else the course's official going
+// (for the race's own track, where they differ), else what was recorded when
+// it was last predicted, else the fallback.
 function getGoingForRace(race, fallback) {
   if (!race) return fallback || '';
   try {
-    var k = goingCourseKey(race.course);
-    var man = S && S.goingManual ? S.goingManual[k] : null;
+    var man = manualGoing(race);
     if (man) return man;
-    var m = (S && S.goingByCourse) ? (S.goingByCourse[k] || S.goingByCourse[race.course]) : null;
-    if (m) return m;
+    var m = courseGoingText(race.course);
+    var g = m ? goingForKind(m, race) : '';
+    if (g) return g;
     var lk = (typeof plockAll === 'function' && race.time) ? plockAll()[raceKeyFor(race)] : null;
-    if (lk && lk.going) return lk.going;
+    if (lk && lk.going && (g = goingForKind(lk.going, race))) return g;
   } catch(e) {}
   return fallback || '';
 }
@@ -9006,7 +9231,7 @@ function defaultGoingFor(race) {
 function setGoingDropdown(raw) {
   var gsel = document.getElementById('gsel');
   if (!gsel || !raw) return false;
-  var main = String(raw).split('(')[0].trim().toLowerCase();
+  var main = mainGoing(raw).toLowerCase();
   for (var i = 0; i < gsel.options.length; i++) {
     var o = gsel.options[i];
     if (!o.disabled && o.value.toLowerCase() === main) { gsel.value = o.value; return true; }
@@ -9749,7 +9974,6 @@ function autoPredictAllMeetings(force) {
       if (!work.length) { return finishAll(); }
 
       // Prefetch going once per distinct course (proxy caches it 10 mins).
-      var goingByCourse = {};
       var courses = [];
       work.forEach(function(w){ if (courses.indexOf(w.course) === -1) courses.push(w.course); });
       function prefetchGoing(idx) {
@@ -9759,7 +9983,7 @@ function autoPredictAllMeetings(force) {
         var wxP = (typeof fiWxForecast === 'function') ? fiWxForecast(c).catch(function(){}) : Promise.resolve();
         return fetch(base + '/going?course=' + encodeURIComponent(c))
           .then(function(r){ return r.ok ? r.json() : null; })
-          .then(function(g){ if (g && g.going) { goingByCourse[c] = g.going; noteCourseGoing(c, g.going); } })
+          .then(function(g){ if (g && g.going) noteCourseGoing(c, g.going); })
           .catch(function(){})
           .then(function(){ return wxP; })
           .then(function(){ return new Promise(function(res){ setTimeout(res, 250); }); })
@@ -9776,13 +10000,9 @@ function autoPredictAllMeetings(force) {
             race._pricedAt = Date.now(); race._priceSrc = 'live';
             var stored = ensureRaceInMeetings(w.course, race);
             try {
-              var sc = scoreRaceHeadless(stored, goingByCourse[w.course] || '');
-              if (sc) { plockSave(stored, sc, goingByCourse[w.course] || ''); built++; }
-              // keep it for the rest of the session (L15 / placepot per-course going)
-              if (goingByCourse[w.course]) {
-                if (!S.goingByCourse) S.goingByCourse = {};
-                S.goingByCourse[w.course] = goingByCourse[w.course];
-              }
+              // (the course's going was kept by noteCourseGoing above; each race takes its own track's)
+              var sc = scoreRaceHeadless(stored, '');
+              if (sc) { plockSave(stored, sc, ''); built++; }
             } catch(e){}
           }
           return new Promise(function(res){ setTimeout(res, 400); }).then(step);
@@ -10547,10 +10767,12 @@ function fetchOddsForRace(race) {
 // Show a course's official going in the dropdown, unless you've chosen your own
 // for that course or have another course's race open.
 function applyAutoGoing(raw, course) {
-  if (!raw || (S.goingManual || {})[goingCourseKey(course)]) return false;
+  var race = S.sel || { course: course }, q = splitGoing(raw);
+  if (!raw || manualGoing(race)) return false;
   if (S.sel && goingCourseKey(S.sel.course) !== goingCourseKey(course)) return false;
-  if (!setGoingDropdown(raw)) return false;
-  showLiveStatus('🌱 Going set automatically: <strong>' + esc(String(raw).split('(')[0].trim()) + '</strong> (from racecourse data — change it if conditions differ)', 'ok');
+  if (!setGoingDropdown(goingForKind(raw, race))) return false;
+  var both = q ? Object.keys(q).map(function(k){ return (k === 'rest' ? 'elsewhere' : k === 'aw' ? 'all-weather' : k) + ' ' + mainGoing(q[k]); }).join(', ') : '';
+  showLiveStatus('🌱 Going set automatically: <strong>' + esc(both || mainGoing(raw)) + '</strong> (from racecourse data' + (both ? ': each race uses its own track\'s' : '') + ' — change it if conditions differ)', 'ok');
   return true;
 }
 
