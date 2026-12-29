@@ -1,8 +1,12 @@
 #!/bin/bash
-# Formintel nightly scrape v3.1 (29 Dec 2026). Runs on the DROPLET, from cron.
+# Formintel nightly scrape v3.2 (29 Dec 2026). Runs on the DROPLET, from cron.
 #
 # At 06:15 it scrapes yesterday's GB and Irish results, plus any of the last 7
 # days that are missing, so a failed night fills itself in the next day.
+#
+# Going back for ratings is SWITCHED OFF (RATINGS=off below). Tested on 29 December
+# 2026: the three models pick winners just as well without Racing Post's ratings,
+# so it isn't worth being blocked for them. If it's ever switched on again:
 #
 # Through the rest of the day it goes back for the ratings. RPR and Topspeed come
 # out one to four days after a race, so the morning after there are hardly any.
@@ -31,7 +35,7 @@
 # Log:     ~/rp_nightly.log
 # The PC collects the results with:  python weekly_update.py --pull --max-age-years 5
 
-VERSION="v3.1"
+VERSION="v3.2"
 ROOT=${FI_HOME:-/root}                 # FI_HOME, FI_TODAY and FI_NOW are only for testing
 TODAY=${FI_TODAY:-$(date +%F)}
 NOW=${FI_NOW:-$(date +%s)}
@@ -43,6 +47,7 @@ KEEP=$ROOT/rp_first_scrape
 STATE=$COPY/state
 DAYS=$STATE/days                       # the older days asked for, one to a line: 2026-09-06 or 2026-08-22:ire
 
+RATINGS=off       # going back for ratings: on or off. Run --install after changing it
 RATED=80          # a day is done once this % of its finishers have an RPR
 FIRST=4           # days old before going back: nearly all ratings are out by then
 LAST=10           # days old when it stops trying, unless the day is asked for
@@ -114,6 +119,7 @@ new_results() {
 gap() { local g; g=$(said gap); echo "${g:-$GAP}"; }
 resting() { [[ "$(said blocked)" > "$(day 2 %F)" ]]; }
 slow_down() {
+  if [ "$RATINGS" != on ]; then return; fi
   local g; g=$(gap)
   if [ -n "$slower" ]; then g=$((g * 2)); if [ $g -gt 24 ]; then g=24; fi; echo $g > "$STATE/gap"; fi
   log "ratings: resting for two days, then one go every $g hours"
@@ -240,6 +246,21 @@ ask() {   # 2026-10-22, 2026-09-06..2026-09-27 or either of those with :gb or :i
 
 check() {
   local back f r pct races n note cell file low=0 all=0 left=0
+  if [ "$RATINGS" != on ]; then
+    echo "Results collected, by day (races)"; echo
+    printf '  %-12s%-10s%-10s\n' "" GB Ireland
+    for back in $(seq 1 $LAST); do
+      f=$(day "$back" %Y_%m_%d); cell=()
+      for r in gb ire; do
+        read -r pct races n < <(rated "$(live $r "$f")")
+        if [ "$races" -gt 0 ]; then cell+=("$races"); elif [ -f "$(live $r "$f")" ] || [ "$(said "none.$r.$f")" = yes ]; then cell+=("-"); else cell+=("no file"); fi
+      done
+      printf '  %-12s%-10s%-10s\n' "$(day "$back" '%a %d %b')" "${cell[0]}" "${cell[1]}"
+    done
+    if [ -n "$(said blocked)" ]; then echo; echo "  Racing Post last blocked us on $(said blocked)."; fi
+    if [ -n "$(said update)" ]; then echo; echo "  rpscrape-community has an update waiting. Only take it if scraping stops working."; fi
+    return
+  fi
   echo "Finishers with a Racing Post Rating, by day (and how many races)"
   echo
   printf '  %-12s%-14s%-14s\n' "" GB Ireland
@@ -298,6 +319,15 @@ install_me() {
     echo "NOT SCHEDULED: there's no line for it in crontab. Tell Claude."
   else
     echo "It's already scheduled for the night: $(grep -v '^ *#' <<< "$cron" | grep -v -e --older | grep 'rp_nightly\.sh' | head -1 | cut -d' ' -f1-5)"
+    if [ "$RATINGS" != on ]; then
+      if grep -q 'rp_nightly\.sh --older' <<< "$cron"; then
+        if [ ! -f "$ROOT/crontab.before-older" ]; then printf '%s\n' "$cron" > "$ROOT/crontab.before-older"; fi     # just in case
+        grep -v 'rp_nightly\.sh --older' <<< "$cron" | crontab -
+      fi
+      if crontab -l 2>/dev/null | grep -q 'rp_nightly\.sh --older'; then echo "Couldn't take the ratings out of crontab. Tell Claude."
+      else echo "Going back for old ratings is switched off. It only collects each day's new results."; fi
+      echo; check; return
+    fi
     if ! grep -qxF "$every" <<< "$cron"; then
       if [ ! -f "$ROOT/crontab.before-older" ]; then printf '%s\n' "$cron" > "$ROOT/crontab.before-older"; fi       # just in case
       { grep -v 'rp_nightly\.sh --older' <<< "$cron"; echo "$every"; } | crontab -
@@ -310,6 +340,13 @@ install_me() {
 }
 
 # ── Which job? ──────────────────────────────────────────────────────────────
+case "$1" in
+  --older|--ratings|--days)
+    if [ "$RATINGS" != on ]; then
+      if [ "$1" != --older ]; then echo "Going back for ratings is switched off (RATINGS=off in this script)."; fi
+      exit 0
+    fi ;;
+esac
 case "$1" in
   --check)   check; exit 0 ;;
   --install) install_me; exit 0 ;;
