@@ -155,7 +155,7 @@ header .sub {
 
 <header>
   <h1>&#127943; Racing Trainer</h1>
-  <span class="sub">DESKTOP MODEL BUILDER · v5.0 · 29 Dec 2026 · trains v3.3 models</span>
+  <span class="sub">DESKTOP MODEL BUILDER · v5.1 · 29 Dec 2026 · trains v3.3 models</span>
 </header>
 
 <div class="container">
@@ -212,7 +212,7 @@ header .sub {
       <button class="btn btn-o" id="originAll" onclick="setOrigin('all')" style="padding:8px 16px;flex:1">🌍 All Courses</button>
     </div>
     <div class="alert alert-i" id="surfAlert">
-      <strong>Turf mode:</strong> Loads all flat turf races (non-AW). Accepts all courses in the CSV — no horses are excluded by course name. Load raceform.csv or flat_turf_trainer.csv.
+      <strong>Turf mode:</strong> Loads all flat turf races (non-AW). Accepts all courses in the CSV — no horses are excluded by course name.
     </div>
 
     <table class="col-ref">
@@ -350,7 +350,7 @@ header .sub {
       <input type="file" id="fi" accept=".csv,.xlsx,.xls">
       <span class="icon">&#128196;</span>
       <strong>Click to browse or drag &amp; drop</strong>
-      <p id="dzHint">Accepts .csv or .xlsx &mdash; raceform.csv or your merged CSV</p>
+      <p id="dzHint">Accepts .csv or .xlsx. Load it once, then switch between Turf, All-Weather and Jumps above</p>
     </div>
 
     <div id="colCheck" style="margin-top:14px; display:none;"></div>
@@ -714,6 +714,7 @@ function setOrigin(o) {
   currentOrigin = o;
   document.getElementById('originUK').className  = o === 'uk'  ? 'btn btn-g' : 'btn btn-o';
   document.getElementById('originAll').className  = o === 'all' ? 'btn btn-g' : 'btn btn-o';
+  useLoadedFile();
 }
 
 function updateDateFilter() {
@@ -721,6 +722,7 @@ function updateDateFilter() {
   var to   = parseInt(document.getElementById('dateTo').value)   || 2026;
   dateFromYear = Math.min(from, to);
   dateToYear   = Math.max(from, to);
+  useLoadedFile();
 }
 
 function setSurface(s) {
@@ -730,9 +732,9 @@ function setSurface(s) {
   document.getElementById('surfJumps').className = s === 'jumps' ? 'btn btn-g' : 'btn btn-o';
   document.getElementById('surfAll').className   = s === 'all'   ? 'btn btn-g' : 'btn btn-o';
   var alerts = {
-    turf:  '<strong>Turf mode:</strong> Loads all flat turf races (non-AW). Accepts all courses in the CSV — no horses are excluded by course name. Load raceform.csv.',
-    aw:    '<strong>All-Weather mode:</strong> Filters to AW flat races only (Chelmsford, Kempton, Lingfield, Newcastle, Southwell, Wolverhampton, Dundalk). Load raceform.csv.',
-    jumps: '<strong>Jumps mode:</strong> Loads all jump races (Chase, Hurdle, NH Flat) on turf — no courses excluded. Load raceform.csv.',
+    turf:  '<strong>Turf mode:</strong> Loads all flat turf races (non-AW). Accepts all courses in the CSV — no horses are excluded by course name.',
+    aw:    '<strong>All-Weather mode:</strong> Filters to AW flat races only (Chelmsford, Kempton, Lingfield, Newcastle, Southwell, Wolverhampton, Dundalk).',
+    jumps: '<strong>Jumps mode:</strong> Loads all jump races (Chase, Hurdle, NH Flat) on turf — no courses excluded.',
     all:   '<strong>All Data mode:</strong> Loads every row in the CSV with no filtering — flat, jumps, turf and AW all included. Use this to build a general-purpose model across all race types.'
   };
   document.getElementById('surfAlert').innerHTML = alerts[s] || alerts.turf;
@@ -745,6 +747,17 @@ function setSurface(s) {
   document.getElementById('panel2').style.opacity = '.35';
   document.getElementById('panel2').style.pointerEvents = 'none';
   document.getElementById('dlSection').style.display = 'none';
+  useLoadedFile();
+}
+// The file's already here, so another surface, origin or date range only means
+// picking out different races from it. (Up to v4.0 it had to be loaded again
+// for each surface, which nearly filled the memory Chrome allows a page.)
+var LOADED_NAME = '';
+function useLoadedFile() {
+  if (!ALL_ROWS.length || !LOADED_NAME) return;
+  filterCounts = { foreign: 0, surface: 0, date: 0, relabelled: 0, jumped: 0 };
+  rawData = ALL_ROWS.filter(isValidRow);
+  showDataInfo(rawData, LOADED_NAME, ALL_ROWS.length);
 }
 
 var JUMPS_TYPES = {'chase':1,'hurdle':1,'nh flat':1,'national hunt flat':1,'bumper':1,'jump':1,'jumps':1,'national hunt':1};
@@ -1023,6 +1036,8 @@ function parseDataTablesHTML(text) {
 function loadFile(f) {
   var reader = new FileReader(), hint = document.getElementById('dzHint'), was = hint ? hint.innerHTML : '';
   if (hint) hint.textContent = 'Reading the file and working out the ratings. The page freezes for up to a minute…';
+  // Let go of the last file before reading another
+  rawData = []; ALL_ROWS = []; ALL_RUNS = []; ALL_CLASS_RUNS = []; HORSE_FR = {}; FORM_DATA = null; LOADED_NAME = '';
   reader.onloadend = function() { if (hint) hint.innerHTML = was; };
   reader.onload = function(ev) {
     try {
@@ -1046,9 +1061,6 @@ function loadFile(f) {
         });
       }
       if (!data || !data.length) { alert('No data rows found in file.'); return; }
-      // Filter based on selected surface
-      var totalRows = data.length;
-      filterCounts = { foreign: 0, surface: 0, date: 0, relabelled: 0, jumped: 0 };
       ALL_CLASS_RUNS = data.map(function(r){ return { h: V3.horseKey(r.horse), d: r.date || '', c: raceClassNum(r) }; })
         .filter(function(x){ return x.h && x.d; })
         .sort(function(a, b){ return a.d < b.d ? -1 : a.d > b.d ? 1 : 0; });
@@ -1059,9 +1071,8 @@ function loadFile(f) {
       } catch (e) { RATED = { n: 0, err: e.message }; console.warn('ratings failed', e); }
       try { buildRunIndexes(data); } catch (e) { ALL_RUNS = []; FORM_DATA = null; console.warn('recent-runs index failed', e); }
       if (FORM_DATA) try { FORM_DATA.clerk = buildClerk(data); } catch (e) { console.warn('Clerk tab history failed', e); }
-      var filtered = data.filter(isValidRow);
-      rawData = filtered;
-      showDataInfo(filtered, f.name, totalRows);
+      LOADED_NAME = f.name;
+      useLoadedFile();
     } catch(err) { alert('Could not read file: ' + err.message); }
   };
   if (f.name.toLowerCase().endsWith('.xlsx') || f.name.toLowerCase().endsWith('.xls')) {
