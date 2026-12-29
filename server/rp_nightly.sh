@@ -1,5 +1,5 @@
 #!/bin/bash
-# Formintel nightly scrape v2.0 (29 Dec 2026). Runs on the DROPLET, from cron at 06:15.
+# Formintel nightly scrape v2.1 (29 Dec 2026). Runs on the DROPLET, from cron at 06:15.
 #
 # Each night it
 #   1. scrapes yesterday's GB and Irish results, plus any of the last 7 days
@@ -7,24 +7,27 @@
 #   2. goes back for the ratings. RPR and Topspeed come out one to four days
 #      after a race, so the morning after there are hardly any. Any day from
 #      4 to 10 days old with under 80% of its finishers rated is scraped again.
+#   3. works through any older days it has been asked for (--days), one or two a
+#      night, newest first, until they're done
 #
 # Racing Post blocked this droplet on 1 October 2026 during a long catch-up.
-# So step 2 goes at half the speed of step 1, stops after about 80 races, and
-# gives up at the first sign of a block. The day is redone in a second copy of
-# the scraper (~/rp_ratings), and the real file is only replaced if the new one
-# came back whole and better rated. The first version is kept in ~/rp_first_scrape.
+# So steps 2 and 3 go at half the speed of step 1, stop after about 80 races
+# between them, and give up at the first sign of a block. A day is redone in a
+# second copy of the scraper (~/rp_ratings), and the real file is only replaced
+# if the new one came back whole and better rated. The first version is kept in
+# ~/rp_first_scrape.
 #
-#   ~/rp_nightly.sh                        the nightly run (both steps)
-#   ~/rp_nightly.sh --check                show the ratings each recent day has (no scraping)
-#   ~/rp_nightly.sh --ratings              step 2 only
-#   ~/rp_nightly.sh --refill 2026-10-02    one batch of older days, newest first
-#   bash rp_nightly.sh --install           put this version in place of the old one
+#   ~/rp_nightly.sh                               the nightly run (all three steps)
+#   ~/rp_nightly.sh --check                       show the ratings each recent day has (no scraping)
+#   ~/rp_nightly.sh --days 2026-10-22 2026-10-23  older days for the nightly run to go back for
+#   ~/rp_nightly.sh --ratings                     steps 2 and 3 now, without waiting for tonight
+#   bash rp_nightly.sh --install                  put this version in place of the old one
 #
 # Results: ~/rpscrape-community/data/region/{gb,ire}/all/YYYY_MM_DD.csv
 # Log:     ~/rp_nightly.log
 # The PC collects the results with:  python weekly_update.py --pull --max-age-years 5
 
-VERSION="v2.0"
+VERSION="v2.1"
 ROOT=${FI_HOME:-/root}                 # FI_HOME and FI_TODAY are only for testing
 TODAY=${FI_TODAY:-$(date +%F)}
 RP=$ROOT/rpscrape-community
@@ -33,6 +36,7 @@ LOG=$ROOT/rp_nightly.log
 COPY=$ROOT/rp_ratings
 KEEP=$ROOT/rp_first_scrape
 STATE=$COPY/state
+DAYS=$STATE/days                       # the older days asked for, one to a line
 
 RATED=80          # a day is done once this % of its finishers have an RPR
 FIRST=4           # days old before going back: nearly all ratings are out by then
@@ -46,6 +50,7 @@ rows() { if [ -f "$1" ]; then echo $(( $(wc -l < "$1") - 1 )); else echo 0; fi; 
 day()  { date -d "$TODAY $1 days ago" "+$2"; }
 live() { echo "$RP/data/region/$1/all/$2.csv"; }
 said() { cat "$STATE/$1" 2>/dev/null; }
+days_ago() { echo $(( ($(date -u -d "$TODAY" +%s) - $(date -u -d "$1" +%s)) / 86400 )); }
 
 # % of finishers with an RPR, races, runners. (No value in these files has a comma in it.)
 rated() {
@@ -91,7 +96,26 @@ new_results() {
   done
 }
 
-# ── Step 2: go back for the ratings ─────────────────────────────────────────
+# ── Steps 2 and 3: go back for the ratings ──────────────────────────────────
+# Does this day still want doing? Also sets pct, races, n, when and times.
+wants() {   # region, file name
+  if [ -f "$STATE/none.$1.$2" ]; then return 1; fi
+  read -r pct races n < <(rated "$(live "$1" "$2")")
+  if [ "$n" -gt 0 ] && [ "$pct" -ge $RATED ]; then return 1; fi
+  read -r when times <<< "$(said "tried.$1.$2")"
+  [ "${times:-0}" -lt $MAX_TRIES ]
+}
+
+# The older days still to do, as how many days ago they were, newest first
+older() {
+  local d r pct races n when times
+  for d in $(sort -ru "$DAYS" 2>/dev/null); do
+    for r in gb ire; do
+      if wants $r "${d//-/_}"; then days_ago "$d"; break; fi
+    done
+  done
+}
+
 # A fresh second copy each time, so it always matches the real scraper, but slower
 copy_scraper() {
   local x set="$COPY/settings/user_settings.toml"
@@ -131,28 +155,48 @@ redo() {   # YYYY/MM/DD, file name, region, % rated now, runners now
 }
 
 go_back() {   # how many days ago, in the order to do them
-  local back d f r pct races n when times used=0 due=0
+  local back d f r rc pct races n when times used=0 due=0
   if [[ "$(said blocked)" > "$(day 2 %F)" ]]; then log "ratings: leaving Racing Post alone after a block, will try again in a day or two"; return 0; fi
   copy_scraper || { log "ratings: couldn't set up the second copy of the scraper, nothing done"; return 1; }
   for back in "$@"; do
     d=$(day "$back" %Y/%m/%d); f=$(day "$back" %Y_%m_%d)
     for r in gb ire; do
-      if [ -f "$STATE/none.$r.$f" ]; then continue; fi
-      read -r pct races n < <(rated "$(live $r "$f")")
-      if [ "$n" -gt 0 ] && [ "$pct" -ge $RATED ]; then continue; fi
-      read -r when times <<< "$(said "tried.$r.$f")"
-      if [ "${times:-0}" -ge $MAX_TRIES ] || [[ "$when" > "$(day 2 %F)" ]]; then continue; fi   # give them a day or two
+      wants $r "$f" || continue
+      if [[ "$when" > "$(day 2 %F)" ]]; then continue; fi                      # give them a day or two
       if [ $used -ge $MAX_RACES ]; then log "ratings: stopping after $used races, the rest next time"; return 0; fi
       echo "$TODAY $(( ${times:-0} + 1 ))" > "$STATE/tried.$r.$f"
       due=1
-      redo "$d" "$f" $r "$pct" "$n"
-      if [ $? -eq 2 ]; then return 2; fi
+      redo "$d" "$f" $r "$pct" "$n"; rc=$?
+      if [ $rc -eq 2 ]; then return 2; fi
+      if [ $rc -eq 0 ] && [ "$back" -gt $LAST ]; then echo "$TODAY $MAX_TRIES" > "$STATE/tried.$r.$f"; fi   # an older day: once is enough
     done
   done
   if [ $due -eq 0 ]; then log "ratings: nothing due"; fi
 }
 
-# ── Looking, and installing ─────────────────────────────────────────────────
+# ── Asking for older days, looking, and installing ──────────────────────────
+ask() {   # YYYY-MM-DD ...
+  local d r pct races n when times want=0 left=0 first=0
+  if [ $# -eq 0 ]; then echo "Say which days, like: ~/rp_nightly.sh --days 2026-10-22 2026-10-23"; exit 1; fi
+  for d in "$@"; do
+    if [[ ! "$d" =~ ^20[0-9][0-9]-[0-9][0-9]-[0-9][0-9]$ ]] || ! date -d "$d" +%F >/dev/null 2>&1; then echo "This isn't a date: $d. Nothing has been saved."; exit 1; fi
+  done
+  for d in "$@"; do
+    if [ "$(days_ago "$d")" -lt $FIRST ]; then echo "$d is too recent, the nightly run will do it anyway."; continue; fi
+    rm -f "$STATE"/{none,tried}.{gb,ire}."${d//-/_}"
+    echo "$d" >> "$DAYS"
+  done
+  [ -f "$DAYS" ] || exit 0
+  sort -ru -o "$DAYS" "$DAYS"
+  for r in gb ire; do
+    for d in $(older); do if wants $r "$(day "$d" %Y_%m_%d)"; then left=$((left + (races ? races : 20))); fi; done
+    for d in $(seq $FIRST $LAST); do if wants $r "$(day "$d" %Y_%m_%d)"; then first=$((first + (races ? races : 20))); fi; done
+  done
+  want=$(older | wc -l)
+  echo "Older days to do: $want, about $left races."
+  if [ "$want" -gt 0 ]; then echo "The 06:15 run will work through them after the most recent days, a bit each night. Allow about $(( (left + first + 39) / 40 )) nights. There's nothing else for you to do."; fi
+}
+
 check() {
   local back f r pct races n note cell file low=0 all=0 left=0
   echo "Finishers with a Racing Post Rating, by day (and how many races)"
@@ -179,6 +223,7 @@ check() {
     if [ "$pct" -lt $RATED ]; then low=$((low + 1)); left=$((left + races)); fi
   done
   echo; echo "  Older files: $low of $all are under $RATED%, $left races in all."
+  if [ -s "$DAYS" ]; then echo; echo "  Older days asked for: $(older | wc -l) of $(wc -l < "$DAYS") still to do."; fi
   if [ -n "$(said blocked)" ]; then echo; echo "  Racing Post last blocked us on $(said blocked)."; fi
   if [ ! -f "$(live gb "$(day 1 %Y_%m_%d)")" ]; then echo; echo "  Yesterday's results aren't here yet. The 06:15 run gets them."; fi
   if [ -n "$(said update)" ]; then echo; echo "  rpscrape-community has an update waiting. Only take it if scraping stops working."; fi
@@ -216,13 +261,11 @@ install_me() {
 }
 
 # ── Which job? ──────────────────────────────────────────────────────────────
-days_ago() { echo $(( ($(date -u -d "$TODAY" +%s) - $(date -u -d "$1" +%s)) / 86400 )); }
-
 case "$1" in
   --check)   check; exit 0 ;;
   --install) install_me; exit 0 ;;
   ""|--ratings) ;;
-  --refill)  if ! date -d "$2" +%F >/dev/null 2>&1 || [ -z "$2" ]; then echo "Say how far back to go, like: rp_nightly.sh --refill 2026-10-02"; exit 1; fi ;;
+  --days)    mkdir -p "$STATE"; shift; ask "$@"; exit 0 ;;
   *) sed -n '2,/^$/s/^# \{0,1\}//p' "$0"; exit 1 ;;
 esac
 
@@ -232,11 +275,12 @@ exec 9> "$ROOT/.rp_nightly.lock"
 if [ -z "$1" ]; then flock -w 7200 9 || { log "another run is still going after 2 hours, skipping tonight"; exit 1; }
 else flock -n 9 || { echo "The scraper is already running. Try again when it's finished."; exit 1; }; fi
 
+todo=$(older)
 case "$1" in
-  "")        log "---- nightly run ----"; new_results && go_back $(seq $LAST -1 $FIRST) ;;
-  --ratings) log "---- ratings ----"; go_back $(seq $LAST -1 $FIRST) ;;
-  --refill)  log "---- refill back to $2 ----"; go_back $(seq $((LAST + 1)) "$(days_ago "$2")") ;;
+  "")        log "---- nightly run ----"; new_results && go_back $(seq $LAST -1 $FIRST) $todo ;;
+  --ratings) log "---- ratings ----"; go_back $(seq $LAST -1 $FIRST) $todo ;;
 esac
+if [ -n "$todo" ]; then log "older days asked for: $(older | wc -l) still to do"; fi
 
 find "$STATE" -type f -mtime +150 -delete        # old notes about days long gone
 # keep the detail log from growing forever
