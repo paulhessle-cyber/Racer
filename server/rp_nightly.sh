@@ -1,8 +1,16 @@
 #!/bin/bash
-# Formintel nightly scrape v3.2 (29 Dec 2026). Runs on the DROPLET, from cron.
+# Formintel nightly scrape v3.3 (30 Dec 2026). Runs on the DROPLET, from cron.
 #
-# At 06:15 it scrapes yesterday's GB and Irish results, plus any of the last 7
+# At 06:15 it scrapes yesterday's GB and Irish results, then any of the last 7
 # days that are missing, so a failed night fills itself in the next day.
+#
+# The scraper passes itself off as one of four browsers, picked at random, and
+# Racing Post turns one of them away: most likely Edge, because the only copy of
+# it to be had is from 2022. So one run in four failed however long it retried,
+# and the next went straight through. v3.0 to v3.2 took that for a block and
+# stopped for the day. Now it always uses the same up-to-date browser. If that
+# one is turned away at the first page it tries the other two, once each, and
+# sticks with whichever is let in. If none is, that's a real block, and it stops.
 #
 # Going back for ratings is SWITCHED OFF (RATINGS=off below). Tested on 29 December
 # 2026: the three models pick winners just as well without Racing Post's ratings,
@@ -17,16 +25,17 @@
 # It goes a little at a time because Racing Post blocks this droplet if it asks
 # for much at once: on 1 October 2026 during a long catch-up, and on 29 December
 # part-way through about 90 races in a row at half speed. If it's blocked it stops
-# at once, rests for two days, then waits twice as long between goes.
+# at once, rests for two days, then waits twice as long between goes. (The one on
+# 29 December was at a first page, so it was probably only the browser.)
 #
 # A day is redone in a second copy of the scraper (~/rp_ratings), and the real
 # file is only replaced if the new one came back whole and better rated. The first
 # version is kept in ~/rp_first_scrape.
 #
-#   ~/rp_nightly.sh                  the 06:15 run: new results
+#   ~/rp_nightly.sh                  the 06:15 run: new results. Run it by hand to collect what's missing now
 #   ~/rp_nightly.sh --older          one go at the ratings, if it's time (cron asks every hour)
 #   ~/rp_nightly.sh --ratings        one go at the ratings now
-#   ~/rp_nightly.sh --check          show the ratings each recent day has (no scraping)
+#   ~/rp_nightly.sh --check          show what's been collected for each recent day (no scraping)
 #   ~/rp_nightly.sh --days 2026-10-22 2026-09-06..2026-09-27 2026-08-22..2026-09-05:ire
 #                                    older days to go back for: a day, a range, or one country only
 #   bash rp_nightly.sh --install     put this version in place of the old one
@@ -35,7 +44,7 @@
 # Log:     ~/rp_nightly.log
 # The PC collects the results with:  python weekly_update.py --pull --max-age-years 5
 
-VERSION="v3.2"
+VERSION="v3.3"
 ROOT=${FI_HOME:-/root}                 # FI_HOME, FI_TODAY and FI_NOW are only for testing
 TODAY=${FI_TODAY:-$(date +%F)}
 NOW=${FI_NOW:-$(date +%s)}
@@ -47,6 +56,7 @@ KEEP=$ROOT/rp_first_scrape
 STATE=$COPY/state
 DAYS=$STATE/days                       # the older days asked for, one to a line: 2026-09-06 or 2026-08-22:ire
 
+BROWSERS="chrome safari firefox"       # what the scraper passes itself off as, in order of preference
 RATINGS=off       # going back for ratings: on or off. Run --install after changing it
 RATED=80          # a day is done once this % of its finishers have an RPR
 FIRST=4           # days old before going back: nearly all ratings are out by then
@@ -56,7 +66,8 @@ MAX_TRIES=4       # times to redo any one day
 MIN_FREE=150      # MB of memory it needs free to go back for ratings, so the other bots on here aren't squeezed
 export PYTHONUNBUFFERED=1
 
-log()  { echo "$(date '+%F %T') $*" >> "$LOG"; if [ -t 1 ]; then echo "$*"; fi; }
+watched() { [ -t 1 ] || [ -n "$SSH_CONNECTION" ]; }        # run by hand, not by cron
+log()  { echo "$(date '+%F %T') $*" >> "$LOG"; if watched; then echo "$*"; fi; }
 rows() { if [ -f "$1" ]; then echo $(( $(wc -l < "$1") - 1 )); else echo 0; fi; }
 day()  { date -d "$TODAY $1 days ago" "+$2"; }
 live() { echo "$RP/data/region/$1/all/$2.csv"; }
@@ -73,27 +84,65 @@ rated() {
     END { printf "%d %d %d\n", (fin ? 100 * got / fin : 0), races, runners }' "$1"
 }
 
+# Runs the scraper as one particular browser rather than a random one. Turned
+# away at the very first page, it gives up in half a minute instead of fifteen.
+runner() {
+  cat > "$STATE/rp_run.py" <<'PY'
+import os
+import runpy
+import sys
+
+sys.path.insert(0, os.getcwd())                 # the scraper's own scripts folder
+import utils.network as net
+
+net.BROWSERS = (os.environ["FI_BROWSER"],)
+get, begun = net.NetworkClient.get, []
+
+
+def first_page_quickly(self, url, *a, **k):
+    if not begun and not a and "retries" not in k:
+        k["retries"] = 3                        # that's two goes
+    try:
+        page = get(self, url, *a, **k)
+    except net.PersistentBlockError:
+        if not begun:
+            print("FIRST PAGE REFUSED", flush=True)
+        raise
+    begun.append(1)
+    return page
+
+
+net.NetworkClient.get = first_page_quickly
+sys.argv[0] = "rpscrape.py"
+runpy.run_path("rpscrape.py", run_name="__main__")
+PY
+}
+
 # One day from Racing Post: 0 = worked, 2 = we are being blocked, 1 = anything else.
 # The "n" answers rpscrape's "Update available?", which would crash a run with no keyboard.
 scrape() {   # scraper folder, YYYY/MM/DD, region, [--clean]
-  local out="$STATE/last_output" rc
-  ( cd "$1/scripts" && timeout 5400 "$PY" rpscrape.py -d "$2" -r "$3" ${4:+"$4"} ) <<< n > "$out" 2>&1
-  rc=$?
-  cat "$out" >> "$LOG.detail"
-  if grep -q "Update available" "$out"; then echo "$TODAY" > "$STATE/update"; fi
-  if grep -q "^Failed to" "$out"; then return 1; fi          # the day's list of races didn't load
-  if [ $rc -eq 0 ]; then return 0; fi
-  if grep -q "blocked (status" "$out"; then
-    if ! resting; then slower=1; fi                          # a new block, not the last one still going on
-    echo "$TODAY" > "$STATE/blocked"; return 2
-  fi
-  return 1
+  local out="$STATE/last_output" rc b away=""
+  for b in $(printf '%s\n' "$(said browser)" $BROWSERS | awk 'NF && !seen[$0]++'); do
+    ( cd "$1/scripts" && FI_BROWSER=$b timeout 5400 "$PY" "$STATE/rp_run.py" -d "$2" -r "$3" ${4:+"$4"} ) <<< n > "$out" 2>&1
+    rc=$?
+    cat "$out" >> "$LOG.detail"
+    if grep -q "Update available" "$out"; then echo "$TODAY" > "$STATE/update"; fi
+    if grep -q "^FIRST PAGE REFUSED" "$out"; then away="$away $b"; continue; fi
+    if [ -n "$away" ]; then log "Racing Post turned us away as$away but let us in as $b, so it's $b from now on"; fi
+    echo "$b" > "$STATE/browser"
+    if grep -q "^Failed to" "$out"; then return 1; fi        # the day's list of races didn't load
+    if [ $rc -eq 0 ]; then return 0; fi
+    if grep -q "blocked (status" "$out"; then break; fi      # let in, then shut out part-way: that's a block
+    return 1
+  done
+  if ! resting; then slower=1; fi                            # a new block, not the last one still going on
+  echo "$TODAY" > "$STATE/blocked"; return 2
 }
 
 # ── Step 1: new results ─────────────────────────────────────────────────────
 new_results() {
-  local back d f r out half extra rc n
-  for back in 7 6 5 4 3 2 1; do
+  local back d f r out half extra rc n done=0
+  for back in 1 2 3 4 5 6 7; do                                                # yesterday first: that's the one that matters
     d=$(day $back %Y/%m/%d); f=$(day $back %Y_%m_%d)
     for r in gb ire; do
       if [ "$(said "none.$r.$f")" = yes ]; then continue; fi
@@ -101,18 +150,21 @@ new_results() {
       if [ "$(rows "$out")" -gt 0 ] && [ ! -f "$half" ]; then continue; fi     # already have this day
       extra=""
       if [ -f "$out" ] && [ ! -f "$half" ]; then rm -f "$out"; extra="--clean"; fi   # empty file: start that day fresh
+      touch "$half"                                                            # so a run that's cut off carries on from there
       scrape "$RP" "$d" $r $extra; rc=$?
-      n=$(rows "$out")
+      n=$(rows "$out"); done=$((done + 1))
       if [ $rc -eq 0 ]; then
-        rm -f "$half"; log "$d $r: $n rows"
-        if [ "$n" -eq 0 ] && [ $back -ge 2 ]; then echo yes > "$STATE/none.$r.$f"; fi    # still nothing a day later: no racing
+        rm -f "$half"
+        if [ "$n" -gt 0 ]; then log "$d $r: $n rows"; else log "$d $r: 0 rows (no racing there)"; fi
+        if [ "$n" -eq 0 ] && [ $back -ge 2 ]; then echo yes > "$STATE/none.$r.$f"; fi    # still nothing a day later: don't ask again
         continue
       fi
-      if [ "$n" -gt 0 ]; then touch "$half"; fi                                # stopped part-way: carry on from there
+      if [ "$n" -eq 0 ]; then rm -f "$half"; fi
       if [ $rc -eq 2 ]; then log "$d $r: BLOCKED by Racing Post, $n rows saved - stopping until tomorrow"; slow_down; return 2; fi
       log "$d $r: FAILED, $n rows saved - will retry tomorrow"
     done
   done
+  if [ $done = 0 ]; then log "nothing to collect: the last 7 days are all here"; fi
 }
 
 # ── The rest of the day: go back for the ratings ────────────────────────────
@@ -245,7 +297,7 @@ ask() {   # 2026-10-22, 2026-09-06..2026-09-27 or either of those with :gb or :i
 }
 
 check() {
-  local back f r pct races n note cell file low=0 all=0 left=0
+  local back f r pct races n note cell file low=0 all=0 left=0 gone=""
   if [ "$RATINGS" != on ]; then
     echo "Results collected, by day (races)"; echo
     printf '  %-12s%-10s%-10s\n' "" GB Ireland
@@ -253,10 +305,11 @@ check() {
       f=$(day "$back" %Y_%m_%d); cell=()
       for r in gb ire; do
         read -r pct races n < <(rated "$(live $r "$f")")
-        if [ "$races" -gt 0 ]; then cell+=("$races"); elif [ -f "$(live $r "$f")" ] || [ "$(said "none.$r.$f")" = yes ]; then cell+=("-"); else cell+=("no file"); fi
+        if [ "$races" -gt 0 ]; then cell+=("$races"); elif [ -f "$(live $r "$f")" ] || [ "$(said "none.$r.$f")" = yes ]; then cell+=("-"); else cell+=("no file"); if [ "$back" -le 7 ]; then gone=1; fi; fi
       done
       printf '  %-12s%-10s%-10s\n' "$(day "$back" '%a %d %b')" "${cell[0]}" "${cell[1]}"
     done
+    if [ -n "$gone" ]; then echo; echo "  The 06:15 run collects anything that says 'no file'. To do it now: ~/rp_nightly.sh"; fi
     if [ -n "$(said blocked)" ]; then echo; echo "  Racing Post last blocked us on $(said blocked)."; fi
     if [ -n "$(said update)" ]; then echo; echo "  rpscrape-community has an update waiting. Only take it if scraping stops working."; fi
     return
@@ -312,6 +365,7 @@ install_me() {
     cp "$me" "$old" && echo "Kept the old script as $(basename "$old")."
   fi
   mkdir -p "$STATE"
+  if [ -f "$me" ] && grep -q '^VERSION="v3.[012]"' "$me"; then rm -f "$STATE/blocked"; fi      # those called a turned-away browser a block
   cp "$src" "$me.new" && chmod +x "$me.new" && mv -f "$me.new" "$me" || stopped "couldn't write $me."
   echo "Installed as $me."
   cron=$(crontab -l 2>/dev/null)
@@ -355,14 +409,18 @@ case "$1" in
   *) sed -n '2,/^$/s/^# \{0,1\}//p' "$0"; exit 1 ;;
 esac
 
-mkdir -p "$STATE"
+mkdir -p "$STATE"; runner
 # One at a time. The nightly run waits its turn; the others don't.
 exec 9> "$ROOT/.rp_nightly.lock"
-if [ -z "$1" ]; then flock -w 7200 9 || { log "another run is still going after 2 hours, skipping tonight"; exit 1; }
+if [ -z "$1" ]; then
+  if ! flock -n 9; then
+    if watched; then echo "It's already running. Waiting for that to finish."; fi
+    flock -w 7200 9 || { log "another run is still going after 2 hours, skipping tonight"; exit 1; }
+  fi
 else flock -n 9 || { echo "The scraper is already running. Try again when it's finished."; exit 1; }; fi
 
 case "$1" in
-  "") log "---- nightly run ----"; new_results ;;
+  "") if watched; then log "---- run by hand ----"; else log "---- nightly run ----"; fi; new_results ;;
   --older)
     last=$(said last)
     if resting || [ $((NOW - ${last:-0})) -lt $(( $(gap) * 3600 - 900 )) ]; then exit 0; fi       # not time yet
