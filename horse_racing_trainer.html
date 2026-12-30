@@ -5,7 +5,7 @@
 <meta name="viewport" content="width=device-width, initial-scale=1.0">
 <title>Racing Model Trainer</title>
 <script src="https://cdnjs.cloudflare.com/ajax/libs/xlsx/0.18.5/xlsx.full.min.js"></script>
-<script src="courses.js?v=1.2"></script>
+<script src="courses.js?v=1.3"></script>
 <script src="ratings.js?v=1.0"></script>
 <style>
 @import url('https://fonts.googleapis.com/css2?family=Bebas+Neue&family=IBM+Plex+Mono:wght@400;600&family=IBM+Plex+Sans:wght@300;400;600&display=swap');
@@ -155,7 +155,7 @@ header .sub {
 
 <header>
   <h1>&#127943; Racing Trainer</h1>
-  <span class="sub">DESKTOP MODEL BUILDER · v5.1 · 29 Dec 2026 · trains v3.3 models</span>
+  <span class="sub">DESKTOP MODEL BUILDER · v5.2 · 30 Dec 2026 · trains v3.3 models</span>
 </header>
 
 <div class="container">
@@ -602,7 +602,32 @@ function buildClerk(data) {
     rows.push(row);
   });
   rows.sort(function(a, b){ return a[0] - b[0]; });
-  return { v: 1, named: named, left: left, races: rows };
+  return { v: 1, named: named, left: left, races: rows, list: buildClerkList(data) };
+}
+// The Clerk's list (fiClerkPicks in courses.js) on every past race of 8 or more
+// runners: who it would have listed, judged at starting prices. One row a horse:
+// day, type, ran, places paid, SP x10, place chance x1000, and 2 won, 1 placed, 0 not.
+function buildClerkList(data) {
+  var by = {}, rows = [];
+  data.forEach(function(r) {
+    if (!r.horse || !r.date || !(parseInt(r.ran, 10) >= 8) || !isUkIre(r)) return;
+    var k = v3RaceKey(r);
+    (by[k] || (by[k] = [])).push(r);
+  });
+  Object.keys(by).forEach(function(k) {
+    var seen = {}, L = by[k].filter(function(r){ var h = V3.horseKey(r.horse); return seen[h] ? false : (seen[h] = true); });
+    if (L.length !== parseInt(L[0].ran, 10)) return;                             // a runner is missing
+    var R = L.map(function(r){ return { odds: v3Odds(r) }; });
+    // a quick way past the open races: none has had one with its first three in
+    // the betting under 48% between them, and a price never understates a chance
+    var top = R.map(function(r){ return r.odds > 1 ? 1 / r.odds : 1; }).sort(function(a, b){ return b - a; });
+    if (top[0] + top[1] + top[2] < 0.47) return;
+    fiClerkPicks(R, L[0].race_name, true).forEach(function(x) {
+      var p = posCode(L[x.i].pos);
+      if (x.pick) rows.push([dayNum(L[0].date), formType(L[0], isAWRow(L[0])), L.length, x.places, Math.round(x.odds * 10), Math.round(x.P * 1000), p === 1 ? 2 : p > 1 && p <= x.places ? 1 : 0]);
+    });
+  });
+  return rows.sort(function(a, b){ return a[0] - b[0]; });
 }
 
 // ── History file for the odds proxy's search (one-off) ─────────────────────

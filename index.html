@@ -408,7 +408,7 @@ input,textarea{font-family:var(--sans)}
 </svg></span>
     <div>
       <h1>Form<b>intel</b></h1>
-      <div class="ver">v17.0 · 29 Dec 2026</div>
+      <div class="ver">v18.0 · 30 Dec 2026</div>
     </div>
   </div>
   <div style="display:flex;align-items:center;gap:8px">
@@ -443,6 +443,15 @@ input,textarea{font-family:var(--sans)}
     <div class="ct">📈 Sweet Spot today</div>
     <p class="mu" style="margin-bottom:10px">Formintel's top pick at odds of 2.0–3.99 (evens to just under 3/1) in British flat and all-weather races. It made a profit on the five weeks it was found on; the results app is testing it from 6 Nov, so treat it as a trial. Prices move — check it's still in range before you bet.</p>
     <div id="sweetList"></div>
+  </div>
+
+  <div class="card" id="clerkCard" style="display:none">
+    <div style="display:flex;align-items:center;justify-content:space-between;gap:10px;margin-bottom:8px">
+      <div class="ct" style="margin-bottom:0;padding-bottom:0;border-bottom:none">📋 The Clerk's list</div>
+      <button class="btn bo" id="clerkBtn" style="width:auto;padding:6px 14px;margin-bottom:0;font-size:.7rem;white-space:nowrap" onclick="clerkRefresh()">↻ Latest prices</button>
+    </div>
+    <p class="mu" style="margin-bottom:10px">Horses at about 10/1 or bigger with at least a 33% chance of a place. In five years of results 40% of them placed. Each way at starting price they still lost about 5p in the £, so shop around for the best price.</p>
+    <div id="clerkList"></div>
   </div>
 
   <div class="card">
@@ -884,6 +893,7 @@ input,textarea{font-family:var(--sans)}
         <div class="h-card"><div class="h-card-ttl">⚖️ Each-way value</div><p>A horse whose place chance makes an each-way bet worth more than it costs, usually because one or two rivals dominate the race. It shows the lowest price to take: below that it isn't worth it.</p></div>
         <div class="h-card"><div class="h-card-ttl">📊 Model vs Market</div><p>Bar chart showing your model % vs market implied % for each horse. ▲ VALUE = the price is at least 5% better than the chance.</p></div>
         <div class="h-card"><div class="h-card-ttl">➕ Plus List</div><p>The extras each horse has: score boosts such as Jockey +, its record, and today's signs. The button above the predicted order shows them for that race; Today's Plus List on the Lucky 15 tab covers every race.</p></div>
+        <div class="h-card"><div class="h-card-ttl">📋 The Clerk's list</div><p>Horses at about 10/1 or bigger with at least a 33% chance of a place, on the Races tab. They're usually in races of 8 to 11 runners with an odds-on favourite. The chances come from the prices alone, and the price shown is about what a bookmaker offers. Tap ↻ Latest prices before you bet.</p></div>
         <div class="h-card"><div class="h-card-ttl">💡 Score breakdown</div><p>Under each horse in the order: "Market 18% · Jockey +9% · Combo +7%" shows what drove the score.</p></div>
       </div>
       <div class="h-callout h-gold"><span class="ci">🎯</span><div>💰 VALUE needs a horse's chance × its price to come to 1.05 or more, with every runner priced. It is a prompt to look closer, not an instruction to back it.</div></div>
@@ -990,7 +1000,7 @@ input,textarea{font-family:var(--sans)}
 </div>
 
 <script src="plog.js?v=6.5"></script>
-<script src="courses.js?v=1.2"></script>
+<script src="courses.js?v=1.3"></script>
 <script>
 
 
@@ -4181,6 +4191,7 @@ function showResults(scored, race, paceInfo) {
   var _vp = valuePickOf(scored);
   var _vpIdx = _vp ? scored.indexOf(_vp.runner) : -1;
   var _tagged = tagNamesFor(race);   // ★ before the horses you've tagged
+  var _clerk = clerkOf(scored, race);
   scored.forEach(function(r, i) {
     var pc = i === 0 ? 'p1' : i === 1 ? 'p2' : i === 2 ? 'p3' : '';
     var vpLbl = (i === _vpIdx)
@@ -4283,7 +4294,7 @@ function showResults(scored, race, paceInfo) {
     h += '<div class="rrr ' + pc + '" onclick="toggleHorseNote(\'' + noteId + '\')" style="cursor:pointer">'
       + '<div class="rp">' + (i+1) + '</div>'
       + '<div class="ri2">'
-        + '<div class="rn2"><span class="tag-mk" data-h="' + esc(r.name) + '"' + (_tagged[r.name] ? '' : ' style="display:none"') + ' title="Tagged">★ </span>' + r.name + paceLbl + mvLbl + vpLbl + bfAlert + geldingAlert + travelAlert + classChangeBadge(r, race) + (i === 0 && isSweetSpot(race, r) ? sweetBadge(true) : '')
+        + '<div class="rn2"><span class="tag-mk" data-h="' + esc(r.name) + '"' + (_tagged[r.name] ? '' : ' style="display:none"') + ' title="Tagged">★ </span>' + r.name + paceLbl + mvLbl + vpLbl + bfAlert + geldingAlert + travelAlert + classChangeBadge(r, race) + (i === 0 && isSweetSpot(race, r) ? sweetBadge(true) : '') + (_clerk[r.name] ? clerkBadge(_clerk[r.name]) : '')
           + ' <span style="color:var(--mt);font-size:.62rem;font-weight:400">ⓘ</span></div>'
         + '<div class="rs2">' + (String(r.jockey || '').replace(/\s*\(\d+\)/,'')||'—')
         + (r._jockeyWas ? ' <span style="color:var(--gold);font-weight:600" title="Jockey change — Betfair still lists ' + esc(r._jockeyWas) + '">🔄 was ' + esc(r._jockeyWas.replace(/\s*\(\d+\)/,'')) + '</span>' : '')
@@ -8827,11 +8838,129 @@ function sweetSoon() {
   clearTimeout(_sweetT);
   _sweetT = setTimeout(function(){
     try { renderSweetSpotCard(); } catch(e) {}
+    try { renderClerkCard(); } catch(e) { console.warn('Clerk\'s list:', e); }
     if (_confShown) { try { runConfidencePredictor(); } catch(e) {} }   // once opened, it keeps up with results too
     try { renderTagList(); } catch(e) {}                                 // tagged horses: prices and results
   }, 400);
 }
 setTimeout(sweetSoon, 1200);   // on opening the app, before the first sweep has anything to add
+
+// ══ THE CLERK'S LIST (rule in courses.js, set 30 Dec 2026) ════════════════════
+// Horses at about 10/1 or bigger with at least a 33% chance of a place, from
+// each race's saved prediction: the latest prices, and once a race is off the
+// ones from about 5 minutes before. Most days have one or none, so a day
+// without any shows the closest instead.
+var _clerkMemo = {}, _clerkBusy = '';
+function clerkRows(k, L) {
+  var m = _clerkMemo[k];
+  if (!m || m.at !== L.savedAt) {
+    m = _clerkMemo[k] = { at: L.savedAt, rows: fiClerkPicks(L.preds.map(function(p){ return { name: p.name, odds: p.odds || 0 }; }), L.title || '') };
+  }
+  return m.rows;
+}
+function clerkToday() {
+  var out = { races: 0, picks: [], near: [] }, locks = plockAll(), now = Date.now();
+  Object.keys(locks).forEach(function(k) {
+    var L = locks[k];
+    if (!L || !L.preds || !L.preds.length || !L.course || !L.time) return;
+    out.races++;
+    var rows = clerkRows(k, L);
+    if (!rows.length) return;
+    var off = raceOffMs({ time: L.time }), e = getPredictionLog(k), t = rows[0].places;
+    // everyone who placed: a race paying four has them in frame, as actual stops at three
+    var act = e ? (t > 3 && e.frame && e.frame.length ? e.frame : e.actual) || [] : [];
+    rows.forEach(function(x) {
+      var pos = act.slice(0, t).indexOf(x.name);
+      (x.pick ? out.picks : out.near).push({ x: x, time: L.time, course: L.course, gone: !isNaN(off) && now > off, at: lockPricedAt(L),
+        res: pos === 0 ? 'won' : pos > 0 ? 'placed' : act.length >= t ? 'unplaced' : '' });
+    });
+  });
+  var byTime = function(a, b){ return a.time < b.time ? -1 : a.time > b.time ? 1 : b.x.P - a.x.P; };
+  out.picks.sort(byTime);
+  // the closest three still to run, or of the whole day once it's over
+  var left = out.near.filter(function(r){ return !r.gone; });
+  out.near = (left.length ? left : out.near).sort(function(a, b){ return b.x.P - a.x.P; }).slice(0, 3).sort(byTime);
+  return out;
+}
+// The same horses on the race screen, by name
+function clerkOf(scored, race) {
+  var out = {}, act = (scored || []).filter(function(r){ return !r._nr; });
+  if (typeof fiClerkPicks !== 'function' || !everyPriced(act)) return out;
+  fiClerkPicks(act.map(function(r){ return { name: r.name, odds: r.odds }; }), race && race.title).forEach(function(x){ if (x.pick) out[x.name] = x; });
+  return out;
+}
+function clerkBadge(x) {
+  return ' <span class="mk" style="background:rgba(var(--bl2-rgb),.14);color:var(--bl);border:1px solid rgba(var(--bl2-rgb),.45);font-weight:700"'
+    + ' title="On the Clerk\'s list: ' + clerkPct(x.P) + ' to place, at about ' + decToFrac(x.price) + '">📋 CLERK</span>';
+}
+function clerkPct(P) { return Math.floor(P * 100 + 1e-6) + '%'; }      // rounded down: 32.9% isn't 33%
+// (always fractions: the rule is 10/1, and "~11" beside it would read as 11/1)
+function clerkRowHTML(r) {
+  var x = r.x, edge = x.edgeField && !r.gone, st = r.res === 'won' ? '<span style="color:var(--g);font-weight:700">✓ Won</span>'
+         : r.res === 'placed' ? '<span style="color:var(--gold);font-weight:700">✓ Placed</span>'
+         : r.res === 'unplaced' ? '<span style="color:var(--re)">✗ Unplaced</span>'
+         : r.gone ? '<span style="color:var(--mt)">Awaiting result</span>'
+         : '<b style="color:' + (x.pick ? 'var(--g)' : 'var(--mt)') + '">' + clerkPct(x.P) + ' to place</b>';
+  return '<div class="tg-row" role="button" tabindex="0" data-c="' + esc(r.course) + '" data-t="' + esc(r.time) + '" onclick="openRacePrediction(this.dataset.c, this.dataset.t, this)">'
+    + '<div class="tg-time">' + esc(r.time) + '</div>'
+    + '<div class="tg-mid"><div class="tg-name">' + esc(x.name) + '</div>'
+    + '<div class="tg-sub">' + courseFlagHTML(r.course) + esc(r.course) + ' · ' + x.runners + ' runners' + (edge ? '' : ', ' + x.places + ' places') + '</div>'
+    + (edge ? '<div class="tg-sub" style="color:var(--gold)">' + x.places + ' places, or ' + (x.places - 1) + ' if one comes out</div>' : '') + '</div>'
+    + '<div class="tg-right"><div class="tg-odds">~' + decToFrac(x.price) + '</div><div style="font-size:.62rem">' + st + '</div></div>'
+    + '<div aria-hidden="true" class="tg-chev">›</div></div>';
+}
+function renderClerkCard() {
+  var card = document.getElementById('clerkCard'), box = document.getElementById('clerkList'), btn = document.getElementById('clerkBtn');
+  if (!card || !box) return;
+  if (typeof fiClerkPicks !== 'function') { card.style.display = 'none'; return; }
+  card.style.display = 'block';
+  var d = clerkToday(), h = '', note = function(t){ return '<div style="font-size:.74rem;color:var(--mt);line-height:1.5;padding:10px 0;border-top:1px solid var(--bd)">' + t + '</div>'; };
+  var strong = function(t){ return '<strong style="color:var(--tx)">' + t + '</strong> '; };
+  if (btn) { btn.disabled = !!_clerkBusy; btn.textContent = _clerkBusy || '↻ Latest prices'; btn.style.display = d.races ? '' : 'none'; }
+  if (!d.races) { box.innerHTML = note(strong('Nothing yet today.') + 'The list fills in once today\'s prices are in, about a minute after you open the app on a race day.'); return; }
+  if (d.picks.length) h += d.picks.map(clerkRowHTML).join('');
+  else h += note(strong('None today at the last look.') + 'About five a week come up. They need 8 or more runners and usually an odds-on favourite.' + (d.near.length ? ' The closest, which don\'t count towards the score:' : ''))
+          + d.near.map(clerkRowHTML).join('');
+  var n = { won: 0, placed: 0, unplaced: 0 };
+  d.picks.forEach(function(r){ if (r.res) n[r.res]++; });
+  var shown = (d.picks.length ? d.picks : d.near).filter(function(r){ return !r.gone && r.at; }), old = shown.reduce(function(t, r){ return Math.min(t, r.at); }, Infinity);
+  var done = n.won + n.placed + n.unplaced;
+  if (shown.length || done) {
+    h += '<div class="tg-foot"><span>' + (done ? (n.won + n.placed) + ' of ' + done + ' placed' + (n.won ? ', ' + n.won + ' won' : '') + '. ' : '')
+      + (shown.length ? 'The price is about what a bookmaker offers: check you can get 10/1 or bigger. Worked out from Betfair prices at '
+          + new Date(old).toLocaleTimeString('en-GB', { hour: '2-digit', minute: '2-digit', timeZone: 'Europe/London' }) + ', and again 5 minutes before each race.' : '') + '</span></div>';
+  }
+  box.innerHTML = h;
+}
+// Fresh prices for the races that could have one, so the list is right before
+// you bet rather than as it stood when the app was opened. Each race's saved
+// prediction is redone with them, as opening the race would.
+function clerkRefresh() {
+  if (_clerkBusy || !getProxyUrl()) return;
+  var locks = plockAll(), now = Date.now(), todo = [];
+  (S.meetings || []).forEach(function(m) {
+    (m.races || []).forEach(function(race) {
+      var L = locks[raceKeyFor(race)], off = raceOffMs(race);
+      if (!L || !L.preds || isNaN(off) || now > off - 60000) return;
+      var P = fiEachWayPicks(L.preds.map(function(p){ return { name: p.name, odds: p.odds || 0 }; }), L.title || '', true);
+      // a price is missing, or a horse is near enough for a price move to bring it in
+      if (L.preds.length >= 8 && (!P.length || P.some(function(x){ return x.places >= 3 && x.book >= 8 && x.P >= 0.24; }))) todo.push(race);
+    });
+  });
+  var total = todo.length, done = 0, got = 0, i = 0, running = 0;
+  var say = function(t){ _clerkBusy = t; renderClerkCard(); setTimeout(function(){ if (_clerkBusy === t) { _clerkBusy = ''; renderClerkCard(); } }, 2500); };
+  var tell = function(){ if (done === total) return say(got ? '✓ Up to date' : '⚠ No prices'); _clerkBusy = '⏳ ' + done + ' of ' + total; renderClerkCard(); };
+  if (!total) return say('✓ Up to date');              // nothing left today that could be one
+  tell();
+  (function next() {
+    while (running < 3 && i < total) {
+      running++;
+      freshCard(todo[i++]).then(function(live) {
+        if (live) { got++; var sc = scoreRaceHeadless(live); if (sc) plockSave(live, sc, ''); }
+      }).catch(function(){}).then(function(){ running--; done++; tell(); next(); });
+    }
+  })();
+}
 
 // ══ TAGGED HORSES ═════════════════════════════════════════════════════════════
 // The ☆ beside NR on each runner (Predict screen) tags it; today's tagged
@@ -10500,15 +10629,15 @@ function checkTodaysResults() {
 // (names and prices only, after a reload) gets its jockeys, form and weights
 // back — that case used to fail silently and leave the morning prediction.
 // Cards loaded from a PDF keep their own runner details and are re-priced.
-function finalLock(race, off) {
+function freshCard(race) {
   var liveCard = race._fromLock || ((race.runners || []).length > 0 &&
                  race.runners.every(function(r){ return r._liveCard || r._addedFromBetfair; }));
-  var fresh = liveCard
+  return liveCard
     ? fetchOddsRaw(race.course, race.time).then(function(dj){
         if (!(dj && dj.runners && dj.runners.length >= 2)) return null;
         var nr = raceFromOdds(race.course, race.time, dj, race);
         if (!nr.runners.some(function(r){ return r.odds > 1; })) return null;
-        nr._pricedAt = Date.now(); nr._priceSrc = 'live'; nr._t5done = true; nr._snapInit = true;
+        nr._pricedAt = Date.now(); nr._priceSrc = 'live'; nr._t5done = race._t5done; nr._snapInit = true;
         if (race._fromLock) return ensureRaceInMeetings(race.course, nr);
         if (S.sel === race) {
           // On screen right now: refresh its price boxes in place, as before,
@@ -10524,7 +10653,9 @@ function finalLock(race, off) {
         return race;
       })
     : fetchOddsForRace(race).then(function(res){ if (res && res.redrawn) { try { predict(); } catch(e) {} } return (res && res.ok && res.matched) ? race : null; });
-  return Promise.all([fresh, refreshCourseGoing(race.course).catch(function(){})]).then(function(a){
+}
+function finalLock(race, off) {
+  return Promise.all([freshCard(race), refreshCourseGoing(race.course).catch(function(){})]).then(function(a){
     var live = a[0];
     if (!live) {
       // No fresh prices: keep the earlier prediction as it is (the server's

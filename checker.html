@@ -265,7 +265,7 @@
   <div style="min-width:0">
     <h1>Formintel <b>Results</b></h1>
     <div class="hdr-sub" id="subtitle">No data loaded</div>
-    <div style="font-family:var(--mono);font-size:.55rem;color:var(--mt);margin-top:2px">checker v15.0 · 25 Dec 2026</div>
+    <div style="font-family:var(--mono);font-size:.55rem;color:var(--mt);margin-top:2px">checker v16.0 · 30 Dec 2026</div>
   </div>
   <div style="display:flex;align-items:center;gap:6px;flex-shrink:0">
     <button id="sync-btn" class="hdr-btn" onclick="pushToServer(true)" title="Save to Server" style="display:none">⬆️ Sync</button>
@@ -302,7 +302,7 @@
 </div>
 
 <script src="plog.js?v=6.5"></script>
-<script src="courses.js?v=1.2"></script>
+<script src="courses.js?v=1.3"></script>
 <script>
 var LOG_KEY = 'rq_pred_log_v1';
 var loadedLog = null;
@@ -3942,12 +3942,17 @@ function ewAgg(rows, price) {
   return { n: n, roi: 100 * m, exp: n ? 100 * exp / n : 0, lo: 100 * (m - 1.96 * se), hi: 100 * (m + 1.96 * se) };
 }
 
-// ── Clerk tab: handicaps of 16 or more, and how often 8/1 to 50/1 shots place ──
-// A race counts on the number that RAN, not the number declared: the log can
+// ── Clerk tab ───────────────────────────────────────────────────────────────
+// Three views. The Clerk's list: the app's horses at 10/1 or bigger with a 33%
+// chance of a place (fiClerkPicks in courses.js), scored from the log, with the
+// same rule on five years of results behind it. And where it began: handicaps
+// of 16 or more and how often 8/1 to 50/1 shots place, over all past results
+// and in the log.
+// In the log a race counts on the number that RAN, not the number declared: the log can
 // still hold non-runners and reserves from before v14.0. models/form.json (every
 // recent horse's last three runs) gives the true field and the exact finishing
 // positions. Without it, a race needs all four placed horses in the log itself.
-var CLERK = { form: null, state: '', all: false, hist: null, view: '' };
+var CLERK = { form: null, state: '', all: false, hist: null, list: null, view: '' };
 var CLERK_MIN = 9, CLERK_MAX = 51;                    // 8/1 and 50/1 as decimals, both included
 function clerkLoad() {
   if (CLERK.state) return;
@@ -3962,11 +3967,110 @@ function clerkLoad() {
       });
     });
     CLERK.form = { at: at, to: F.dataTo || '' };
+    if (F.clerk && F.clerk.list && F.clerk.list.length) CLERK.list = { rows: F.clerk.list, base: base, to: F.dataTo || '' };
     if (F.clerk && F.clerk.races && F.clerk.races.length) CLERK.hist = { races: F.clerk.races, left: F.clerk.left || 0, base: base, to: F.dataTo || '' };
     CLERK.state = 'ok';
   }).catch(function(err){ console.warn('Clerk: form.json', err.message); CLERK.state = 'failed'; })
+    // the list's past record comes with form.json from trainer v5.2 on; until then, the one built in
+    .then(function() {
+      if (CLERK.list) return;
+      return fetch('models/clerk_list.json').then(function(r){ return r.ok ? r.json() : null; })
+        .then(function(d){ if (d && d.list) CLERK.list = { rows: d.list, base: Date.parse(d.base + 'T12:00:00Z'), to: d.to }; }).catch(function(){});
+    })
     .then(function(){ if (currentTab === 'clerk') renderClerkTab(); });
 }
+
+// ── The Clerk's list ──
+// A row to score: pl(aced), won, P (its place chance), r (back per £1 each way), o (the price)
+function clerkEw(o, frac, won, pl) { return ((won ? o : 0) + (pl ? 1 + (o - 1) / frac : 0)) / 2; }
+// Past results: a row is explained by buildClerkList in the trainer
+function clerkPast() {
+  var H = CLERK.list;
+  return !H ? [] : H.rows.map(function(a) {
+    var o = a[4] / 10, won = a[6] === 2, pl = a[6] > 0;
+    return { y: new Date(H.base + a[0] * 86400000).getUTCFullYear(), type: a[1], n: a[2], o: o, P: a[5] / 1000, won: won, pl: pl, r: clerkEw(o, a[3] > 3 ? 4 : 5, won, pl) };
+  });
+}
+// The log: worked out from the prices saved with each prediction, so it's the
+// list as it stood about 5 minutes before the off
+function clerkLogged() {
+  var out = [], left = 0, seen = {};
+  (loadedLog || []).forEach(function(e) {
+    var P = e.predictions || [], n = P.length, k = (e.date || '') + '|' + (e.time || '') + '|' + courseKey(e.course);
+    if (n < 8 || (e.fieldSize && e.fieldSize !== n) || seen[k]) return;
+    var X = fiClerkPicks(P.map(function(p){ return { name: p.name, odds: +p.odds || 0 }; }), e.title || '').filter(function(x){ return x.pick; });
+    if (!X.length) return;
+    seen[k] = 1;
+    var t = X[0].places, A = ((t > 3 && e.frame && e.frame.length ? e.frame : e.actual) || []).slice(0, t).map(normHorse);
+    if (A.length < t) { left += X.length; return; }
+    X.forEach(function(x) {
+      var i = A.indexOf(normHorse(x.name));
+      out.push({ e: e, name: x.name, n: n, o: x.price, P: x.P, won: i === 0, pl: i > -1, r: clerkEw(x.price, x.frac, i === 0, i > -1) });
+    });
+  });
+  out.sort(function(a, b){ return (b.e.date + b.e.time).localeCompare(a.e.date + a.e.time); });
+  return { rows: out, left: left };
+}
+function clerkScore(L) {
+  var n = L.length, a = { n: n, pl: 0, won: 0, pct: 0, exp: 0, roi: 0, lo: 0, hi: 0 }, t = 0, v = 0;
+  if (!n) return a;
+  L.forEach(function(h){ if (h.pl) a.pl++; if (h.won) a.won++; a.exp += h.P; t += h.r; });
+  L.forEach(function(h){ v += (h.r - t / n) * (h.r - t / n); });
+  var se = n > 1 ? Math.sqrt(v / (n - 1) / n) : 0;
+  a.pct = 100 * a.pl / n; a.exp = 100 * a.exp / n; a.roi = 100 * (t / n - 1); a.lo = a.roi - 196 * se; a.hi = a.roi + 196 * se;
+  return a;
+}
+// The nearest price a bookmaker would show: the list is about 10/1, so always fractions
+function clerkFrac(o) {
+  var best = 10;
+  [8, 9, 10, 11, 12, 14, 16, 18, 20, 22, 25, 28, 33, 40, 50, 66, 80, 100].forEach(function(f){ if (Math.abs(f + 1 - o) < Math.abs(best + 1 - o)) best = f; });
+  return best + '/1';
+}
+function clerkListHTML() {
+  var N = function(x){ return x.toLocaleString('en-GB'); }, from = FI_CLERK.testFrom, D = clerkLogged();
+  var test = D.rows.filter(function(h){ return h.e.date >= from; }), before = D.rows.filter(function(h){ return h.e.date < from; });
+  var past = clerkPast(), T = clerkScore(test), B = clerkScore(before), A = clerkScore(past);
+  var h = '<div class="pad">' + clerkSwitch('list') + '<div class="wx-intro">The app\'s <b>📋 Clerk\'s list</b>: horses at about <b>10/1 or bigger</b> with at least a <b>33% chance of a place</b>. The rule was set on 30 Dec from the past results below, so races from 31 Dec are the real test.</div>';
+  var card = function(cls, title, a, none, sub) {
+    return '<div class="sw-card ' + cls + '"><div class="sw-k">' + title + '</div>' + (a.n ? '<div class="sw-big">' + a.pct.toFixed(a.n < 100 ? 0 : 1) + '% placed</div><div class="sw-sub">' + N(a.pl) + ' of ' + N(a.n) + ', ' + N(a.won) + ' won<br>' + sub + '</div>'
+      : '<div class="sw-sub" style="margin-top:6px">' + none + '</div>') + '</div>';
+  };
+  h += '<div class="sw-cards">' + card('test', 'The test, from 31 Dec', T, 'Nothing yet. Horses from the list show here as their results come in.', T.exp.toFixed(0) + '% expected')
+    + card('', 'Past results', A, 'Couldn\'t load them. Reopen the page to try again.', past.length ? past[0].y + ' to ' + new Date(CLERK.list.to + 'T12:00:00Z').toLocaleDateString('en-GB', { day: 'numeric', month: 'short', year: 'numeric', timeZone: 'UTC' }) : '') + '</div>';
+  var money = function(a){ return sweetSign(a.roi, 0) + '% (likely range ' + sweetSign(a.lo, 0) + '% to ' + sweetSign(a.hi, 0) + '%)'; };
+  var v = T.n >= 100 ? 'The test so far: each way at a bookmaker\'s usual price it has returned ' + money(T) + '.'
+        : (T.n ? 'The test so far is ' + T.n + (T.n === 1 ? ' horse' : ' horses') + ', too few to judge.' : 'About five a week come up, so it will take a few months to tell anything.');
+  if (A.n) v += ' In past results £1 each way on every one, at starting price, returned ' + money(A) + '. So it finds places, but the price you take decides whether it pays.';
+  h += '<div class="sw-verdict">' + v + '</div>';
+  var tbl = function(title, sub, groups) {
+    return '<div class="lm-card"><div class="lm-h">' + title + '</div><div class="lm-s">' + sub + '</div><div class="lm-tw"><table class="lm-tbl"><tr><th></th><th>Horses</th><th>Placed</th><th>Expected</th><th>Won</th><th>Each way</th></tr>'
+      + groups.map(function(g){ var a = clerkScore(g[1]); return !a.n ? '' : '<tr><td class="k">' + g[0] + '</td><td>' + N(a.n) + '</td><td class="v">' + a.pct.toFixed(0) + '%</td><td>' + a.exp.toFixed(0) + '%</td><td>' + (100 * a.won / a.n).toFixed(0) + '%</td><td class="' + (a.lo > 0 ? 'good' : a.hi < 0 ? 'bad' : '') + '">' + sweetSign(a.roi, 0) + '%</td></tr>'; }).join('') + '</table></div></div>';
+  };
+  if (D.rows.length) {
+    var show = CLERK.all ? D.rows : D.rows.slice(0, 10), mark = false;
+    h += '<div class="lm-card"><div class="lm-h">Horses from your log</div><div class="lm-s">Latest first, with a bookmaker\'s usual price and the chance the app gave each of placing.' + (B.n ? ' Before 31 Dec, ' + B.pl + ' of ' + B.n + ' placed. Those races are in the past results too, so they aren\'t part of the test.' : '') + '</div>';
+    show.forEach(function(x) {
+      var e = x.e;
+      if (!mark && T.n && e.date < from) { mark = true; h += '<div class="lm-s" style="margin:8px 0 0">Before the test</div>'; }
+      h += '<div class="lm-row"><div><div class="nm">' + esc(x.name) + '</div><div class="mt">' + esc(srchDate(e.date)) + ' · ' + esc(e.time) + ' ' + lateFlag(e.course) + esc(courseName(e.course)) + ' · ' + x.n + ' ran</div></div>'
+        + '<div class="pr">~' + clerkFrac(x.o) + ' <span class="muted" style="display:inline">' + Math.floor(x.P * 100 + 1e-6) + '%</span><span>' + (x.won ? '<b style="color:var(--g)">✓ Won</b>' : x.pl ? '<b style="color:var(--gold)">✓ Placed</b>' : '<span class="muted" style="display:inline">✗ Unplaced</span>') + '</span></div></div>';
+    });
+    if (show.length < D.rows.length) h += '<button class="lm-btn" onclick="clerkMore()">Show all ' + D.rows.length + '</button>';
+    h += '</div>';
+  }
+  if (past.length) {
+    var pick = function(f){ return past.filter(f); }, years = [];
+    past.forEach(function(x){ if (years.indexOf(x.y) < 0) years.push(x.y); });
+    h += tbl('Past results, by year', 'Every British and Irish race of 8 or more runners in your results file, at starting prices. Expected = the chances the app gives.', years.sort().reverse().map(function(y){ return [String(y), pick(function(x){ return x.y === y; })]; }));
+    h += tbl('By number of runners', 'With 8, one non-runner cuts it to two places.', [['8', 8, 8], ['9', 9, 9], ['10–11', 10, 11], ['12 or more', 12, 99]].map(function(t){ return [t[0], pick(function(x){ return x.n >= t[1] && x.n <= t[2]; })]; }));
+    h += tbl('By price', 'Starting prices.', [['10/1', 0, 11.5], ['11/1 and 12/1', 11.5, 13.5], ['14/1 or bigger', 13.5, 999]].map(function(t){ return [t[0], pick(function(x){ return x.o >= t[1] && x.o < t[2]; })]; }));
+    h += tbl('By type of race', '', [['Flat, turf', 0], ['All-weather', 1], ['Hurdles', 2], ['Chases', 3], ['Bumpers', 4]].map(function(t){ return [t[0], pick(function(x){ return x.type === t[1]; })]; }));
+  }
+  return h + '<div class="lm-foot">Each way = profit or loss on level stakes, at the usual place terms; coloured only when it\'s more than luck is likely to explain. On the day the app estimates a bookmaker\'s price from Betfair\'s, so a few it lists at 10/1 will be 9/1 with yours. Races where a fancied horse was withdrawn at the start are left out of the past results.'
+    + (D.left ? ' Left out of your log: ' + D.left + ' in races without a full result.' : '') + '</div></div>';
+}
+
+// ── Big handicaps ──
 // One logged race → who ran, who placed; null if it isn't a handicap of 16+.
 function clerkRace(e) {
   var A = (e.frame && e.frame.length ? e.frame : e.actual) || [], P = e.predictions || [], F = CLERK.form;
@@ -4024,9 +4128,9 @@ function clerkSum(rows, bands) {
   var se = n ? Math.sqrt(v) / n : 0;
   return { races: rows.length, n: n, pl: t[1], won: t[2], pct: n ? 100 * t[1] / n : 0, exp: n ? t[3] / n : 0, roi: 100 * roi, lo: 100 * (roi - 1.96 * se), hi: 100 * (roi + 1.96 * se) };
 }
-function clerkView(v) { CLERK.view = v; renderClerkTab(); }
+function clerkView(v) { CLERK.view = v; CLERK.all = false; renderClerkTab(); }
 function clerkSwitch(v) {
-  return '<div class="srch-chips" style="margin:0 0 10px">' + [['hist', 'All past results'], ['log', 'Races in your log']].map(function(x) {
+  return '<div class="srch-chips" style="margin:0 0 10px">' + [['list', 'Clerk\'s list']].concat(CLERK.hist ? [['hist', 'Big handicaps']] : [], [['log', 'Big handicaps in your log']]).map(function(x) {
     return '<button class="srch-chip" aria-pressed="' + (x[0] === v) + '" onclick="clerkView(\'' + x[0] + '\')"' + (x[0] === v ? ' style="background:var(--g);color:var(--g-ink);border-color:var(--g)"' : '') + '>' + x[1] + '</button>'; }).join('') + '</div>';
 }
 function clerkHistHTML() {
@@ -4055,6 +4159,7 @@ function renderClerkTab() {
   if (!el) return;
   clerkLoad();
   if (CLERK.state === 'loading') { el.innerHTML = '<div class="pad"><div class="srch-hint">Loading finishing positions…</div></div>'; return; }
+  if ((CLERK.view || 'list') === 'list' && typeof fiClerkPicks === 'function') { el.innerHTML = clerkListHTML(); return; }
   if (CLERK.hist && CLERK.view !== 'log') { el.innerHTML = clerkHistHTML(); return; }
   var races = [], small = 0, short = 0, gaps = 0, seen = {};
   (loadedLog || []).forEach(function(e) {
@@ -4066,7 +4171,7 @@ function renderClerkTab() {
     if (r.small) small++; else if (r.short) short++; else if (r.gaps) gaps++; else races.push(r);
   });
   races.sort(function(a, b){ return (b.e.date + b.e.time).localeCompare(a.e.date + a.e.time); });
-  var h = '<div class="pad">' + (CLERK.hist ? clerkSwitch('log') : '') + '<div class="wx-intro">Handicaps where <b>16 or more ran</b>, and how many of the horses priced <b>8/1 to 50/1</b> placed. Place means the first four, winner included, which is what bookmakers normally pay on these races.</div>';
+  var h = '<div class="pad">' + clerkSwitch('log') + '<div class="wx-intro">Handicaps where <b>16 or more ran</b>, and how many of the horses priced <b>8/1 to 50/1</b> placed. Place means the first four, winner included, which is what bookmakers normally pay on these races.</div>';
   var notes = (small ? ' Left out: ' + small + ' that dropped below 16 after non-runners.' : '')
     + (short ? ' ' + short + (short === 1 ? ' race is' : ' races are') + ' missing because not all four placed horses are known' + (CLERK.state === 'ok' ? '; uploading a newer form.json usually fills them in.' : '.') : '')
     + (gaps ? ' ' + gaps + ' left out because the logged prices or runners weren\'t complete.' : '')

@@ -261,6 +261,40 @@ function fiEachWayPicks(runners, title, all, ownTerms) {
   });
 }
 
+// ── The Clerk's list (set 30 Dec 2026) ──────────────────────────────────────
+// Horses at 10/1 or bigger with at least a 33% chance of a place. It began as
+// big handicaps, for the four places. In five years of British and Irish
+// results horses at 10/1 to 20/1 placed 23% of the time in those, whatever
+// their form, weight or going record. The same prices place far more often in
+// smaller races with a strong favourite, with three places paid: the favourite
+// takes one, and few of the others are serious rivals for the rest. The place
+// chances above pick those races out by themselves. On all 41,913 races of 8
+// or more runners from 22 Dec 2021 to 21 Dec 2026 it lists 1,169 at an SP of
+// 10/1 or bigger, nearly five a week: 40.2% placed, and between 38% and 42% in
+// every full year. Each way at SP they returned -5%, give or take 10, so it
+// finds places, not a proven profit.
+//   price: a bookmaker's usual price (fiBookPrices) that rounds to 10/1. Betfair
+//          is far bigger on these: 10/1 there is about 7/1 with a bookmaker
+//   sp:    10/1 itself, for results, where the SP is a bookmaker's price
+//   near:  the closest ones, for a day with none. (Show chances rounded down, so
+//          a horse just short of 33% doesn't read as 33%.)
+var FI_CLERK = { price: 10.5, sp: 11, chance: 0.33, near: 0.28, setOn: '2026-12-30', testFrom: '2026-12-31' };
+// Rows as fiEachWayPicks gives, plus price (the one tested) and pick (false =
+// only close). sp: the odds are starting prices.
+function fiClerkPicks(runners, title, sp) {
+  var book = (runners || []).reduce(function (t, r) { return t + (r.odds > 1 ? 1 / r.odds : 0); }, 0);
+  // Starting prices come to over 100%, unless a fancied horse was withdrawn too
+  // late for a new market (112 of those races): then the rest are too big for
+  // their real chances. An early, unformed Betfair market is the other way
+  // round, with every horse far too short.
+  if (sp ? book < 1 : book < 0.8 || book > 1.4) return [];
+  return fiEachWayPicks(runners, title, true).filter(function (x) {
+    x.price = sp ? x.odds : x.book;
+    x.pick = x.P >= FI_CLERK.chance;
+    return x.places >= 3 && x.price >= (sp ? FI_CLERK.sp : FI_CLERK.price) && x.P >= FI_CLERK.near;
+  });
+}
+
 // WMO weather codes (what Open-Meteo returns) -> icon + words
 function fiWxCode(code) {
   var c = +code;
